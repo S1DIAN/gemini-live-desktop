@@ -12,6 +12,11 @@ export const useTranscriptStore = create<TranscriptStoreState>((set) => ({
   upsert(entry) {
     set((state) => {
       const next = [...state.entries];
+      const exact = next.findIndex(item => item.id === entry.id);
+      if (exact >= 0) {
+        next[exact] = entry;
+        return { entries: next };
+      }
       const replacementIndex = findLastIndex(
         next,
         (item) => item.speaker === entry.speaker && item.status === "partial"

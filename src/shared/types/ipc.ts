@@ -2,6 +2,7 @@ import type { AppSettings } from "./settings";
 import type { SpeechLanguageCode } from "./settings";
 import type {
   DisconnectMode,
+  LiveContextUpdate,
   EffectiveRuntimeConfig,
   VoiceTurnTelemetryEvent,
   WorkerEvent
@@ -46,6 +47,7 @@ export interface LiveBridgeApi {
   disconnect(mode?: DisconnectMode): Promise<void>;
   previewVoice(payload: PreviewVoicePayload): Promise<VoicePreviewResult>;
   probeNetworkLatency(): Promise<number | null>;
+  updateContext(payload: LiveContextUpdate): Promise<void>;
   sendTextMessage(
     text: string,
     hidden?: boolean,

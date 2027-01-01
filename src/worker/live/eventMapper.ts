@@ -1,3 +1,4 @@
+import { decodeMedia } from "./mediaCodec";
 import type { LiveServerMessage, Part } from "@google/genai";
 import type { DiagnosticsEvent } from "../../shared/types/diagnostics";
 import type { TranscriptEntry } from "../../shared/types/transcript";
@@ -26,7 +27,7 @@ export function mapLiveServerMessage(
         "info",
         "session",
         "SessionResumptionUpdate received",
-        message.sessionResumptionUpdate as Record<string, unknown>
+        { resumable: message.sessionResumptionUpdate.resumable }
       )
     );
   }
@@ -66,7 +67,7 @@ export function mapLiveServerMessage(
   );
 
   for (const part of audioParts) {
-    const bytes = Array.from(Buffer.from(part.inlineData.data ?? "", "base64"));
+    const bytes = decodeMedia(part.inlineData.data ?? "");
     events.push({
       type: "audio-output",
       payload: {

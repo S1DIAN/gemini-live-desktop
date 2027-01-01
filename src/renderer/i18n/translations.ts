@@ -537,7 +537,7 @@ export const translations: Record<Locale, TranslationDictionary> = {
           autoActivityDetection:
             "Automatically detects when you start and stop speaking, so turns are sent without manual control.",
           manualVadMode:
-            "Manual activity signaling mode. Kept for compatibility; this client currently turns it off on connect.",
+            "Use local sensitivity and silence detection to send explicit speech boundaries to Gemini.",
           detectionSensitivity:
             "How easily speech is detected. Higher catches quiet speech sooner, but may trigger on background noise.",
           silenceDurationMs:
@@ -904,7 +904,7 @@ export const translations: Record<Locale, TranslationDictionary> = {
           autoActivityDetection:
             "Автоматически определяет начало и конец вашей речи, чтобы ходы микрофона отправлялись без ручного управления.",
           manualVadMode:
-            "Режим ручной сигнализации активности. Оставлен для совместимости; в текущем клиенте при connect отключается.",
+            "Приложение само определяет начало и конец речи по громкости и длительности тишины и передаёт эти события Gemini.",
           detectionSensitivity:
             "Насколько легко детектируется речь. Выше — лучше ловит тихий голос, но чаще реагирует на фоновые шумы.",
           silenceDurationMs:

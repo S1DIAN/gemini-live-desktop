@@ -23,6 +23,7 @@ export const liveBridge: LiveBridgeApi = {
   disconnect: (mode = "pause") => ipcRenderer.invoke("live:disconnect", { mode }),
   previewVoice: (payload) => ipcRenderer.invoke("live:preview-voice", payload),
   probeNetworkLatency: () => ipcRenderer.invoke("live:probe-network-latency"),
+  updateContext: payload => ipcRenderer.invoke("live:update-context", payload),
   sendTextMessage: (text, hidden = false, source = "manual_user_text") =>
     ipcRenderer.invoke("live:send-text", { text, hidden, source }),
   requestMediaTransport: () => ipcRenderer.invoke("live:request-media-transport"),

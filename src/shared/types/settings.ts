@@ -1,6 +1,6 @@
 import {
-  GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL,
-  GEMINI_3_1_FLASH_LIVE_PREVIEW_MODEL,
+  GEMINI_LIVE_1,
+  resolveLiveModelPreset,
   resolveLiveModelProfile
 } from "./liveModelProfile";
 
@@ -26,6 +26,7 @@ export interface ApiSettings {
   apiVersion: ApiVersion;
   voiceName: string;
   allowInterruption: boolean;
+  googleSearch: boolean;
   speechLanguageCode: SpeechLanguageCode;
   inputTranscriptionEnabled: boolean;
   outputTranscriptionEnabled: boolean;
@@ -93,10 +94,11 @@ export const SETTINGS_VERSION = 1;
 export const defaultSettings: AppSettings = {
   version: SETTINGS_VERSION,
   api: {
-    model: "gemini-2.5-flash-native-audio-preview-12-2025",
+    model: GEMINI_LIVE_1,
     apiVersion: "v1beta",
     voiceName: "Aoede",
     allowInterruption: true,
+    googleSearch: false,
     speechLanguageCode: "en",
     inputTranscriptionEnabled: true,
     outputTranscriptionEnabled: true,
@@ -163,20 +165,27 @@ export function getAutoApiVersion(
 }
 
 export function applyAutoApiVersion(settings: AppSettings): AppSettings {
-  if (
-    settings.api.model !== GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL &&
-    settings.api.model !== GEMINI_3_1_FLASH_LIVE_PREVIEW_MODEL
-  ) {
-    settings.api.model = GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL;
+  if (resolveLiveModelPreset(settings.api.model) === "custom") {
+    settings.api.model = GEMINI_LIVE_1;
   }
   const profile = resolveLiveModelProfile(settings.api.model);
+  if (!profile.extendedVoices && settings.api.voiceName.includes("-")) {
+    settings.api.voiceName = defaultSettings.api.voiceName;
+  }
   if (!profile.supportsProactiveAudio) {
     settings.api.proactiveMode = "off";
   }
   if (!profile.supportsAffectiveDialog) {
     settings.api.enableAffectiveDialog = false;
   }
-  if (profile.thinkingPolicy === "level_primary") {
+  if (!profile.supportsThoughts) settings.api.thinkingIncludeThoughts = false;
+  if (profile.requiresThinking || profile.thinkingPolicy === "automatic") {
+    settings.api.thinkingMode = "auto";
+    if (settings.api.thinkingLevel === "minimal" || profile.thinkingPolicy === "automatic") {
+      settings.api.thinkingLevel = "model_default";
+    }
+  }
+  if (profile.thinkingPolicy !== "budget_primary") {
     if (settings.api.thinkingMode === "custom") {
       settings.api.thinkingMode = "auto";
     }

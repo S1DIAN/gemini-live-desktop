@@ -29,8 +29,16 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Run tests
+        run: npm test
+
       - name: Build Windows installers
         run: npm run dist:win
+
+      - name: Build and test the portable WebView2 app
+        run: |
+          npm run test:native
+          npm run dist:native
 
       - name: Publish GitHub release assets
         shell: pwsh
@@ -42,6 +50,7 @@ jobs:
             (
               $_.Extension -eq ".exe" -or
               $_.Extension -eq ".blockmap" -or
+              $_.Name -eq "Gemini-Live-Desktop-Windows-x64.zip" -or
               $_.Name -eq "latest.yml"
             ) -and
             ($_.Name -notlike "builder-*")

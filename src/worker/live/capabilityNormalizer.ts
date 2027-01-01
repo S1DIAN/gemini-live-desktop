@@ -16,12 +16,13 @@ export interface NormalizedConnectResult {
 }
 
 export function normalizeConnectRequest(
-  request: WorkerConnectRequest
+  request: WorkerConnectRequest,
+  usesNativeCredentials = false
 ): NormalizedConnectResult {
   const decisions: CapabilityNormalizationDecision[] = [];
   const requested = request.settings;
 
-  if (!request.apiKey.trim()) {
+  if (!request.apiKey.trim() && !usesNativeCredentials && !request.useMock) {
     return {
       ok: false,
       reason: "API key is missing"
@@ -45,36 +46,19 @@ export function normalizeConnectRequest(
   let proactiveAudioEnabled = proactiveMode !== "off";
   let explicitSpeechLanguageCode: WorkerConnectRequest["settings"]["speechLanguageCode"] | undefined;
 
-  if (requested.manualVadMode) {
+  if (profile.modern) {
+    proactiveAudioEnabled = true;
     decisions.push({
-      field: "realtimeInputConfig.automaticActivityDetection.disabled",
-      action: "disabled",
-      reason:
-        "manual VAD signaling (activityStart/activityEnd) is not wired in this client yet, so automatic activity detection remains active"
+      field: "proactivity.proactiveAudio",
+      action: "kept",
+      reason: "Native listening is always on. Assistant mode controls instructions and visual commentary."
     });
-  } else {
+  } else if (!profile.supportsProactiveAudio) {
     decisions.push({
-      field: "realtimeInputConfig.automaticActivityDetection.disabled",
+      field: "proactivity.proactiveAudio",
       action: "disabled",
-      reason:
-        "automatic activity detection remains active"
+      reason: "This model does not support proactive audio."
     });
-  }
-
-  if (!profile.supportsProactiveAudio) {
-    if (proactiveMode !== "off") {
-      decisions.push({
-        field: "proactivity.proactiveAudio",
-        action: "disabled",
-        reason: `proactive audio is not supported by model ${requested.model}`
-      });
-    } else {
-      decisions.push({
-        field: "proactivity.proactiveAudio",
-        action: "disabled",
-        reason: `proactive audio is not supported by model ${requested.model}`
-      });
-    }
     proactiveMode = "off";
     proactiveAudioEnabled = false;
   } else if (
@@ -99,19 +83,11 @@ export function normalizeConnectRequest(
   }
 
   if (!profile.supportsAffectiveDialog) {
-    if (affectiveDialogEnabled) {
-      decisions.push({
-        field: "enableAffectiveDialog",
-        action: "disabled",
-        reason: `affective dialog is not supported by model ${requested.model}`
-      });
-    } else {
-      decisions.push({
-        field: "enableAffectiveDialog",
-        action: "disabled",
-        reason: `affective dialog is not supported by model ${requested.model}`
-      });
-    }
+    decisions.push({
+      field: "enableAffectiveDialog",
+      action: "disabled",
+      reason: "This model does not support affective dialog."
+    });
     affectiveDialogEnabled = false;
   } else if (
     profile.apiVersionPolicy === "feature_gated" &&
@@ -153,33 +129,35 @@ export function normalizeConnectRequest(
       : requested.speechLanguageCode;
   }
 
+  const automatic = profile.thinkingPolicy === "automatic";
+  const thinkingMode = profile.requiresThinking || automatic ? "auto" : requested.thinkingMode;
+  const thinkingLevel = thinkingMode === "off" || automatic ||
+    (profile.requiresThinking && requested.thinkingLevel === "minimal")
+    ? "model_default" : requested.thinkingLevel;
   const snapshot: EffectiveSessionSnapshot = {
     model: requested.model,
     modelPreset: profile.preset,
     apiVersion,
     voiceName: requested.voiceName,
-    allowInterruption: requested.allowInterruption,
+    allowInterruption: profile.duplex || requested.allowInterruption,
+    googleSearch: requested.googleSearch ?? false,
     speechLanguageCode: explicitSpeechLanguageCode,
     speechLanguagePolicy: profile.speechLanguagePolicy,
     proactiveMode,
-    thinkingMode: requested.thinkingMode,
-    thinkingBudget:
-      profile.thinkingPolicy === "level_primary" &&
-      requested.thinkingMode !== "off"
-        ? THINKING_BUDGET_OFF
-        : requested.thinkingBudget,
-    thinkingIncludeThoughts: requested.thinkingIncludeThoughts,
-    thinkingLevel:
-      requested.thinkingMode === "off" ? "model_default" : requested.thinkingLevel,
+    thinkingMode,
+    thinkingBudget: profile.thinkingPolicy === "budget_primary" ? requested.thinkingBudget : THINKING_BUDGET_OFF,
+    thinkingIncludeThoughts: profile.supportsThoughts && requested.thinkingIncludeThoughts,
+    thinkingLevel,
     thinkingPolicy: profile.thinkingPolicy,
     textTransportPolicy: profile.textTransportPolicy,
     mediaResolution: requested.mediaResolution,
     turnCoveragePolicy: profile.turnCoveragePolicy,
     proactiveAudioEnabled,
     affectiveDialogEnabled,
-    contextWindowCompressionEnabled: true,
-    sessionResumptionEnabled: true,
-    customActivityDetectionEnabled: requested.vadEnabled,
+    contextWindowCompressionEnabled: !profile.duplex,
+    sessionResumptionEnabled: !profile.duplex,
+    customActivityDetectionEnabled: !profile.duplex && !requested.manualVadMode && requested.vadEnabled,
+    manualVadEnabled: !profile.duplex && requested.manualVadMode,
     vadSensitivity: requested.vadSensitivity,
     silenceDurationMs: requested.silenceDurationMs,
     prefixPaddingMs: requested.prefixPaddingMs,
@@ -192,106 +170,23 @@ export function normalizeConnectRequest(
     verboseDiagnosticsEnabled: requested.enableVerboseLogging
   };
 
-  decisions.push(
-    profile.speechLanguagePolicy === "omit_explicit"
-      ? {
-          field: "speechConfig.languageCode",
-          action: "disabled" as const,
-          reason: `explicit speech language is disabled for model ${requested.model}`
-        }
-      : explicitSpeechLanguageCode
-        ? {
-            field: "speechConfig.languageCode",
-            action: "kept" as const,
-            reason: `speech language set to ${explicitSpeechLanguageCode}`
-          }
-        : {
-            field: "speechConfig.languageCode",
-            action: "disabled" as const,
-            reason:
-              "explicit speech language disabled for this model to avoid backend unsupported-language disconnects"
-          },
-    profile.thinkingPolicy === "level_primary"
-      ? requested.thinkingMode === "off"
-        ? {
-            field: "thinkingConfig.thinkingBudget",
-            action: "kept" as const,
-            reason: "thinking mode is off, so thinking budget is forced to 0"
-          }
-        : {
-            field: "thinkingConfig.thinkingBudget",
-            action: "disabled" as const,
-            reason: "selected model uses thinkingLevel as primary thinking control"
-          }
-      : {
-          field: "thinkingConfig.thinkingBudget",
-          action: "kept" as const,
-          reason: `thinking mode=${requested.thinkingMode}, budget=${requested.thinkingBudget}`
-        },
-    {
-      field: "thinkingConfig.includeThoughts",
-      action: requested.thinkingIncludeThoughts ? "kept" : "disabled",
-      reason: requested.thinkingIncludeThoughts
-        ? "thought summaries enabled"
-        : "thought summaries disabled"
-    },
-    {
-      field: "thinkingConfig.thinkingLevel",
-      action:
-        requested.thinkingMode === "off" ||
-        requested.thinkingLevel === "model_default"
-          ? "disabled"
-          : "kept",
-      reason:
-        requested.thinkingMode === "off"
-          ? "thinking mode is off"
-          : requested.thinkingLevel === "model_default"
-          ? "model default thinking level is used"
-          : `thinking level set to ${requested.thinkingLevel}`
-    },
-    {
-      field: "textTransport",
-      action: "kept",
-      reason:
-        profile.textTransportPolicy === "realtime_only"
-          ? "text turns are sent through sendRealtimeInput"
-          : "manual and startup text use sendClientContent, proactive hints use sendRealtimeInput"
-    },
-    {
-      field: "mediaResolution",
-      action: "kept",
-      reason: `media resolution set to ${requested.mediaResolution}`
-    },
-    {
-      field: "realtimeInputConfig.turnCoverage",
-      action: "kept",
-      reason: "turn coverage is pinned to TURN_INCLUDES_ONLY_ACTIVITY"
-    },
-    {
-      field: "realtimeInputConfig.activityHandling",
-      action: "kept",
-      reason: requested.allowInterruption
-        ? "model response can be interrupted by start of user activity"
-        : "model response interruption is disabled"
-    },
-    {
-      field: "realtimeInput.automaticActivityDetection",
-      action: requested.vadEnabled ? "kept" : "disabled",
-      reason: requested.vadEnabled
-        ? "custom activity detection settings are enabled"
-        : "SDK default activity detection settings will be used"
-    },
-    {
-      field: "sessionResumption",
-      action: "kept",
-      reason: "session resumption is always enabled for live sessions"
-    },
-    {
-      field: "contextWindowCompression",
-      action: "kept",
-      reason: "context window compression is always enabled"
-    }
-  );
+  const note = (field: string, enabled: boolean, reason: string) => {
+    decisions.push({ field, action: enabled ? "kept" : "disabled", reason });
+  };
+  note("speechConfig.languageCode", !!explicitSpeechLanguageCode, explicitSpeechLanguageCode ?? "Language guided by instructions");
+  note("thinkingConfig.thinkingBudget", profile.thinkingPolicy === "budget_primary", profile.thinkingPolicy);
+  note("thinkingConfig.thinkingLevel", thinkingLevel !== "model_default", thinkingLevel);
+  note("thinkingConfig.includeThoughts", snapshot.thinkingIncludeThoughts, "Thought summaries");
+  note("textTransport", !profile.duplex, profile.textTransportPolicy);
+  note("mediaResolution", !profile.duplex, snapshot.mediaResolution);
+  note("realtimeInputConfig.turnCoverage", !profile.duplex, profile.turnCoveragePolicy);
+  note("realtimeInputConfig.activityHandling", !profile.duplex, snapshot.allowInterruption ? "Barge-in" : "No interruption");
+  note("realtimeInput.automaticActivityDetection", snapshot.customActivityDetectionEnabled,
+    profile.duplex ? "Continuous input" : snapshot.manualVadEnabled ? "Explicit activityStart and activityEnd" : "Automatic server VAD");
+  note("sessionResumption", snapshot.sessionResumptionEnabled, "Bidi session resumption");
+  note("contextWindowCompression", snapshot.contextWindowCompressionEnabled, "Bidi sliding window");
+  note("tools.googleSearch", !!snapshot.googleSearch, "Google Search grounding");
+  note("proactivity.proactiveVideo", profile.proactiveVideo && proactiveMode === "pure", "Native visual commentary");
 
   return {
     ok: true,

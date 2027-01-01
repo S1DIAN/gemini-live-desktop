@@ -4,6 +4,7 @@ import { useI18n } from "@renderer/i18n/useI18n";
 
 interface TranscriptPanelProps {
   entries: TranscriptEntry[];
+  duplex?: boolean;
   composer?: ReactNode;
 }
 
@@ -14,15 +15,12 @@ interface DisplayMessage {
   thoughtText: string | null;
 }
 
-export function TranscriptPanel({ entries, composer }: TranscriptPanelProps) {
+export function TranscriptPanel({ entries, composer, duplex = false }: TranscriptPanelProps) {
   const { copy, locale } = useI18n();
-  const finalModelEntries = entries.filter(
-    (entry) =>
-      entry.speaker === "model" && entry.status === "final" && entry.text.trim().length > 0
-  );
   const displayMessages = useMemo(
-    () => combineModelEntries(finalModelEntries),
-    [finalModelEntries]
+    () => combineModelEntries(entries.filter(entry => entry.text.trim() &&
+      (duplex || (entry.speaker === "model" && entry.status === "final")))),
+    [entries, duplex]
   );
 
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
@@ -118,7 +116,7 @@ export function TranscriptPanel({ entries, composer }: TranscriptPanelProps) {
     }
 
     const targetLength = latestText.length;
-    if (targetLength === 0 || prefersReducedMotion) {
+    if (targetLength === 0 || prefersReducedMotion || duplex) {
       setLatestVisibleChars(targetLength);
       return;
     }
@@ -146,17 +144,17 @@ export function TranscriptPanel({ entries, composer }: TranscriptPanelProps) {
     return () => {
       window.cancelAnimationFrame(frameId);
     };
-  }, [latestMessage?.id, latestText, prefersReducedMotion]);
+  }, [latestMessage?.id, latestText, prefersReducedMotion, duplex]);
 
   const animatedLatestText = useMemo(() => {
     if (!latestMessage) {
       return "";
     }
-    if (prefersReducedMotion || latestText.length === 0) {
+    if (duplex || prefersReducedMotion || latestText.length === 0) {
       return latestText;
     }
     return latestText.slice(0, latestVisibleChars);
-  }, [latestMessage, latestText, latestVisibleChars, prefersReducedMotion]);
+  }, [latestMessage, latestText, latestVisibleChars, prefersReducedMotion, duplex]);
 
   function openHistory(): void {
     setHistoryAutoScrollEnabled(true);

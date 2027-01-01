@@ -1,6 +1,14 @@
 # Architecture
 
-## Layers
+## Native Windows host
+
+`src-tauri/src/main.rs` hosts the Vite output in WebView2, stores settings and encrypts the API key via DPAPI. `src/renderer/nativeBridge.ts` implements the same bridge contract as Electron. It loads the Live session manager on connection. Media stays in the WebView as typed arrays. The native dialog handles screen selection.
+
+Bidi connections request a single-use token from Rust, including on reconnect. Duplex creates a non-stored interaction and receives an interaction-scoped token. `duplexAdapter.ts` streams 16 kHz PCM or 100 ms synthetic silence while muted, limits JPEG video to 1 FPS, and handles 24 kHz output and parallel transcript IDs. It finishes with `interaction.complete` and releases the socket. A lost Duplex session does not silently start a new billed call.
+
+The sections below describe the Electron compatibility host and the shared session pipeline. Electron IPC, utility process, storage paths, and shutdown rules apply only to that host.
+
+## Electron layers
 
 The app is split into five runtime layers:
 
@@ -30,10 +38,10 @@ The app is split into five runtime layers:
 - Every connect attempt must pass capability normalization before the worker opens a session.
 - Requested API version is derived from the selected live-model profile; feature-gated profiles can still upgrade to `v1alpha` when required by enabled capabilities.
 - Runtime capability normalization, not the UI, is the final authority for effective live config.
-- The current default model lives in `defaultSettings` and is `gemini-2.5-flash-native-audio-preview-12-2025`; the current default voice is `Aoede`. Supported app-level model choices are `gemini-2.5-flash-native-audio-preview-12-2025` and `gemini-3.1-flash-live-preview`.
-- Thinking mode is explicitly modeled as `off`/`auto`/`custom` in app settings; runtime mapping is model-profile aware (`2.5` remains budget-primary, `3.1` is level-primary).
+- The seven choices are defined in `src/shared/types/liveModelProfile.ts`. New settings default to `gemini-live-1` and Aoede.
+- Budget controls apply to 2.5. Live 1 and 4 Live use levels, 3.8 uses automatic reasoning, and Extended and Duplex require non-minimal reasoning.
 - Interruption behavior is explicitly modeled as an app setting (`allowInterruption`) and mapped to Live API `realtimeInputConfig.activityHandling` (`START_OF_ACTIVITY_INTERRUPTS` or `NO_INTERRUPTION`) before worker connect.
-- Gemini Developer API live connect keeps automatic activity detection enabled; client-side manual activity signaling (`activityStart`/`activityEnd`) is not wired yet.
+- Manual VAD uses local speech boundaries and audio pre-roll for Bidi. Duplex always uses continuous input.
 - Microphone pause events must trigger `audioStreamEnd` delivery while automatic activity detection is active to flush cached audio.
 - Closing the last window on Windows must attempt a short graceful session disconnect, then tear down the worker process tree and terminate the app fully.
 - Connect and control actions must terminate with an explicit success or failure outcome; a worker startup failure must not leave renderer controls stuck in a pending state.
@@ -46,7 +54,7 @@ The app is split into five runtime layers:
 - Connect-time setup controls in the renderer are locked during active live session states (`connecting`, `connected`, `reconnecting`, `disconnecting`) and while paused session continuation is retained; realtime renderer tuning remains editable.
 - Renderer language switching controls a connect-time speech-language override for the next connect when the selected model profile supports explicit language code; it must not force reconnect during an active session.
 - Selected renderer locale is stored in browser localStorage and applied immediately across all routes; it is only turned into a speech-language override on the next connect.
-- Model transcript events emitted to the renderer chat must be turn-final only (`generationComplete`/`turnComplete`) to prevent chunked model bubbles.
+- Bidi retains model transcript fragments until completion. IN_PROGRESS keeps background reasoning open across utterances. Duplex updates captions by transcript ID.
 - Model transcript events may include API-native thought metadata (`thought`, optional `thoughtSignature`) derived from Gemini `Part.thought`/`Part.thoughtSignature` for collapsible thinking UI.
 
 ## Runtime Data Flow
@@ -82,10 +90,10 @@ The app is split into five runtime layers:
 6. If normalization succeeds, worker logs the normalization decisions and effective session snapshot, builds bootstrap context, then opens the Gemini Live session.
    For Gemini API compatibility, session resumption uses the resume handle only and does not send the Vertex-only `transparent` flag.
    Live transcription uses an empty `AudioTranscriptionConfig`; Gemini Developer API live connect does not accept `languageCodes`.
-   Thinking config is sent with profile-aware normalization: budget-primary for compatible models and level-primary for `gemini-3.1-flash-live-preview` (`model default` leaves level unset).
+   Thinking configuration follows the selected model profile. Model default leaves the level unset.
    Realtime input activity handling is sent from connect-time settings and can disable model interruption when user activity starts.
    Text transport is model-profile aware: `gemini-3.1-flash-live-preview` uses realtime text input path, while legacy profiles keep mixed transport behavior.
-   Manual VAD mode is normalized off in this client until `activityStart`/`activityEnd` signaling is implemented end-to-end.
+   Manual VAD sends activityStart and activityEnd on the ordered audio path. Live 1 and 4 Live support mid-session instruction and Google Search changes.
    The Call page surfaces both the requested API version and the runtime effective version, plus inline error text for failed session actions.
 
 ### Media Pipeline

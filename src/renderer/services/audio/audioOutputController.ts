@@ -31,6 +31,8 @@ export class AudioOutputController {
   private mediaDestination: MediaStreamAudioDestinationNode | null = null;
   private audioElement: HTMLAudioElement | null = null;
   private scheduledTime = 0;
+  private volume = 1;
+  private duplex = false;
   private activeSources = new Set<AudioBufferSourceNode>();
   private queue = new PlaybackQueue<{
     bytes: Uint8Array;
@@ -44,20 +46,23 @@ export class AudioOutputController {
   private decoder = new Pcm16ChunkDecoder();
   private decoderTurnId: string | null = null;
 
-  async initialize(): Promise<void> {
+  async initialize(duplex = this.duplex): Promise<void> {
+    this.duplex = duplex;
     if (this.context) {
+      if (this.context.state === "suspended") await this.context.resume();
       return;
     }
 
     try {
       this.context = new AudioContext({
         sampleRate: LIVE_OUTPUT_SAMPLE_RATE,
-        latencyHint: "playback"
+        latencyHint: "interactive"
       });
     } catch {
-      this.context = new AudioContext({ latencyHint: "playback" });
+      this.context = new AudioContext({ latencyHint: "interactive" });
     }
     this.gainNode = this.context.createGain();
+    this.gainNode.gain.value = this.volume;
     this.mediaDestination = this.context.createMediaStreamDestination();
     this.gainNode.connect(this.mediaDestination);
     this.audioElement = new Audio();
@@ -85,9 +90,7 @@ export class AudioOutputController {
   }
 
   async setVolume(volume: number): Promise<void> {
-    if (!this.gainNode) {
-      await this.initialize();
-    }
+    this.volume = volume;
 
     if (this.gainNode) {
       this.gainNode.gain.value = volume;
@@ -136,6 +139,9 @@ export class AudioOutputController {
       if (pcm.length === 0) {
         continue;
       }
+      const lead = this.scheduledTime - this.context.currentTime;
+      // Duplex sends a continuous stream. Trim excess quiet frames, never cut speech on local VAD.
+      if (this.duplex && lead > 0.25 && pcm.every(sample => Math.abs(sample) < 0.002)) continue;
       const buffer = this.context.createBuffer(1, pcm.length, sampleRate);
       buffer.getChannelData(0).set(pcm);
 
@@ -148,7 +154,7 @@ export class AudioOutputController {
       };
       this.activeSources.add(source);
 
-      const leadSeconds = resolvePlaybackLeadSeconds(
+      const leadSeconds = this.duplex ? MIN_PLAYBACK_LEAD_SECONDS : resolvePlaybackLeadSeconds(
         item.turnId !== undefined && this.activePlaybackTurnId !== item.turnId,
         this.scheduledTime <= this.context.currentTime
       );

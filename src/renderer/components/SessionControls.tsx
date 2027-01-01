@@ -11,8 +11,7 @@ import {
 import { ScreenPreview } from "@renderer/components/ScreenPreview";
 import { CameraPreview } from "@renderer/components/CameraPreview";
 import { useSettingsStore } from "@renderer/state/settingsStore";
-import { LIVE_PREBUILT_VOICE_NAMES } from "@shared/constants/liveSpeech";
-import { VoicePreviewButton } from "@renderer/components/VoicePreviewButton";
+import { VoiceMenu } from "@renderer/components/VoiceMenu";
 import { HelpTooltip } from "@renderer/components/ui/HelpTooltip";
 import {
   THINKING_BUDGET_AUTO,
@@ -21,13 +20,8 @@ import {
   THINKING_BUDGET_OFF
 } from "@shared/types/settings";
 import {
-  GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL,
-  GEMINI_3_1_FLASH_LIVE_PREVIEW_MODEL,
-  getLiveModelDisplayName,
-  resolveLiveModelProfile,
-  resolveLiveModelPreset,
-  resolveModelFromPreset,
-  type LiveModelPreset
+  LIVE_MODELS,
+  resolveLiveModelProfile
 } from "@shared/types/liveModelProfile";
 import { Switch } from "@renderer/components/ui/Switch";
 
@@ -78,13 +72,6 @@ export function SessionControls(props: SessionControlsProps) {
   const pausedWithRetainedConfig =
     props.status === "disconnected" && props.connectConfigLocked;
   const connectSetupLocked = sessionActive || pausedWithRetainedConfig;
-  const voiceOptions = useMemo(() => {
-    const base = Array.from(LIVE_PREBUILT_VOICE_NAMES) as string[];
-    if (base.includes(settings.api.voiceName)) {
-      return base;
-    }
-    return [settings.api.voiceName, ...base];
-  }, [settings.api.voiceName]);
   const modelProfile = useMemo(
     () => resolveLiveModelProfile(settings.api.model),
     [settings.api.model]
@@ -96,34 +83,11 @@ export function SessionControls(props: SessionControlsProps) {
     : "model_default";
   const customThinkingBudget =
     thinkingBudgetSupported && settings.api.thinkingMode === "custom";
-  const thinkingLevelLocked = connectSetupLocked || !thinkingEnabled;
+  const thinkingLevelLocked = connectSetupLocked || !thinkingEnabled || modelProfile.thinkingPolicy === "automatic";
   const thinkingBudgetLocked =
     connectSetupLocked || !thinkingEnabled || !thinkingBudgetSupported;
   const thinkingBudgetRangeLocked =
     connectSetupLocked || !customThinkingBudget || !thinkingBudgetSupported;
-  const modelPreset = useMemo(
-    () => resolveLiveModelPreset(settings.api.model),
-    [settings.api.model]
-  );
-  const modelPresetLabel =
-    locale === "ru" ? "Пресет модели" : "Model Preset";
-  const modelPresetOptions: { value: LiveModelPreset; label: string }[] = useMemo(
-    () => [
-      {
-        value: "gemini_2_5",
-        label: "Gemini 2.5 Flash Native Audio"
-      },
-      {
-        value: "gemini_3_1",
-        label: "Gemini 3.1 Flash Live Preview"
-      },
-      {
-        value: "custom",
-        label: locale === "ru" ? "Custom (свой)" : "Custom"
-      }
-    ],
-    [locale]
-  );
   const proactiveModelUnsupported = !modelProfile.supportsProactiveAudio;
   const affectiveModelUnsupported = !modelProfile.supportsAffectiveDialog;
   const proactiveUnsupportedReason = proactiveModelUnsupported
@@ -136,53 +100,13 @@ export function SessionControls(props: SessionControlsProps) {
       ? `Для модели ${settings.api.model} аффективный диалог недоступен.`
       : `Affective dialog is unavailable for model ${settings.api.model}.`
     : settingsHelp.fields.affectiveDialog;
-  const thinkingBudgetUnsupportedReason = !thinkingBudgetSupported
+  const thinkingBudgetUnsupportedReason = modelProfile.thinkingPolicy === "automatic"
+    ? locale === "ru" ? "Модель автоматически управляет размышлением." : "The model controls reasoning automatically."
+    : !thinkingBudgetSupported
     ? locale === "ru"
       ? `Для модели ${settings.api.model} бюджет размышления отключен: используйте "Уровень размышления".`
       : `Thinking budget is disabled for model ${settings.api.model}. Use Thinking Level instead.`
     : settingsHelp.fields.thinkingBudget;
-
-  const modelSelectorOptions = [
-    {
-      value: GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL,
-      label: getLiveModelDisplayName(GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL)
-    },
-    {
-      value: GEMINI_3_1_FLASH_LIVE_PREVIEW_MODEL,
-      label: getLiveModelDisplayName(GEMINI_3_1_FLASH_LIVE_PREVIEW_MODEL)
-    }
-  ] as const;
-  const proactiveUnavailableText = proactiveModelUnsupported
-    ? locale === "ru"
-      ? "Проактивный режим недоступен для Gemini 3.1 Flash. Переключитесь на Gemini 2.5."
-      : "Proactive mode is unavailable for Gemini 3.1 Flash. Switch to Gemini 2.5."
-    : proactiveUnsupportedReason;
-  const affectiveUnavailableText = affectiveModelUnsupported
-    ? locale === "ru"
-      ? "Аффективный диалог недоступен для Gemini 3.1 Flash. Переключитесь на Gemini 2.5."
-      : "Affective dialog is unavailable for Gemini 3.1 Flash. Switch to Gemini 2.5."
-    : affectiveUnsupportedReason;
-  const thinkingBudgetUnavailableText = !thinkingBudgetSupported
-    ? locale === "ru"
-      ? "Ручной бюджет размышления недоступен для Gemini 3.1 Flash. Используйте «Уровень размышления» или переключитесь на Gemini 2.5."
-      : "Manual thinking budget is unavailable for Gemini 3.1 Flash. Use Thinking Level or switch to Gemini 2.5."
-    : thinkingBudgetUnsupportedReason;
-
-  const proactiveWarningText = proactiveModelUnsupported
-    ? locale === "ru"
-      ? "Проактивный режим недоступен для gemini 3.1 flash live preview. Переключитесь на gemini 2.5 flash native audio."
-      : "Proactive mode is unavailable for gemini 3.1 flash live preview. Switch to gemini 2.5 flash native audio."
-    : proactiveUnavailableText;
-  const affectiveWarningText = affectiveModelUnsupported
-    ? locale === "ru"
-      ? "Аффективный диалог недоступен для gemini 3.1 flash live preview. Переключитесь на gemini 2.5 flash native audio."
-      : "Affective dialog is unavailable for gemini 3.1 flash live preview. Switch to gemini 2.5 flash native audio."
-    : affectiveUnavailableText;
-  const thinkingBudgetWarningText = !thinkingBudgetSupported
-    ? locale === "ru"
-      ? "Ручной бюджет размышления недоступен для gemini 3.1 flash live preview. Используйте «Уровень размышления» или переключитесь на gemini 2.5 flash native audio."
-      : "Manual thinking budget is unavailable for gemini 3.1 flash live preview. Use Thinking Level or switch to gemini 2.5 flash native audio."
-    : thinkingBudgetUnavailableText;
 
   async function run(
     action: "connect" | "pause" | "disconnect" | "mic" | "camera" | "screen",
@@ -292,7 +216,7 @@ export function SessionControls(props: SessionControlsProps) {
             <>
               <button
                 className={`dock-action-button ${busyAction === "pause" ? "button-pending" : "button-secondary"}`}
-                disabled={busy}
+                disabled={busy || modelProfile.duplex}
                 onClick={() => void run("pause", props.onPause)}
               >
                 {pauseLabel}
@@ -369,6 +293,10 @@ export function SessionControls(props: SessionControlsProps) {
                   void run("camera", props.onStopCamera);
                   return;
                 }
+                if (!props.cameraSources.some(source => source.id)) {
+                  void run("camera", () => props.onStartCameraWithSource(""));
+                  return;
+                }
                 setOpenPicker((current) => (current === "camera" ? null : "camera"));
               }}
             >
@@ -402,6 +330,10 @@ export function SessionControls(props: SessionControlsProps) {
               onClick={() => {
                 if (props.screenEnabled) {
                   void run("screen", props.onStopScreen);
+                  return;
+                }
+                if (props.screenSources.length === 1 && props.screenSources[0]?.id === "system") {
+                  void run("screen", () => props.onStartScreenWithSource("system"));
                   return;
                 }
                 setOpenPicker((current) => (current === "screen" ? null : "screen"));
@@ -475,7 +407,7 @@ export function SessionControls(props: SessionControlsProps) {
                     });
                   }}
                 >
-                  {modelSelectorOptions.map((option) => (
+                  {LIVE_MODELS.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}
                     </option>
@@ -511,35 +443,19 @@ export function SessionControls(props: SessionControlsProps) {
                     </span>
                   </button>
                   {voicePickerOpen ? (
-                    <div className="voice-picker-menu">
-                      {voiceOptions.map((voiceName) => (
-                        <div key={voiceName} className="voice-picker-item">
-                          <VoicePreviewButton
-                            voiceName={voiceName}
-                            disabled={connectSetupLocked}
-                            compact
-                            onError={props.onError}
-                          />
-                          <button
-                            type="button"
-                            className={
-                              voiceName === settings.api.voiceName
-                                ? "voice-picker-option active"
-                                : "voice-picker-option"
-                            }
-                            onClick={() => {
-                              setVoicePickerOpen(false);
-                              update((draft) => {
-                                draft.api.voiceName = voiceName;
-                                return draft;
-                              });
-                            }}
-                          >
-                            {voiceName}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
+                    <VoiceMenu
+                      selected={settings.api.voiceName}
+                      extended={modelProfile.extendedVoices}
+                      disabled={connectSetupLocked}
+                      onError={props.onError}
+                      onSelect={voiceName => {
+                        setVoicePickerOpen(false);
+                        update(draft => {
+                          draft.api.voiceName = voiceName;
+                          return draft;
+                        });
+                      }}
+                    />
                   ) : null}
                 </div>
               </div>
@@ -592,7 +508,7 @@ export function SessionControls(props: SessionControlsProps) {
                     {copy.callPage.assistantModeTitle}
                   </label>
                   <HelpTooltip
-                content={proactiveWarningText}
+                content={proactiveUnsupportedReason}
                     ariaLabel={settingsHelp.iconAriaLabel}
                     variant={proactiveModelUnsupported ? "warning" : "help"}
                   />
@@ -630,8 +546,8 @@ export function SessionControls(props: SessionControlsProps) {
                   />
                 </span>
                 <Switch
-                  checked={settings.api.allowInterruption}
-                  disabled={connectSetupLocked}
+                  checked={modelProfile.duplex || settings.api.allowInterruption}
+                  disabled={connectSetupLocked || modelProfile.duplex}
                   onChange={(next) =>
                     update((draft) => {
                       draft.api.allowInterruption = next;
@@ -653,7 +569,7 @@ export function SessionControls(props: SessionControlsProps) {
                 </span>
                 <Switch
                   checked={thinkingEnabled}
-                  disabled={connectSetupLocked}
+                  disabled={connectSetupLocked || modelProfile.requiresThinking || modelProfile.thinkingPolicy === "automatic"}
                   onChange={(next) => updateThinkingMode(next ? "auto" : "off")}
                 />
               </div>
@@ -692,7 +608,7 @@ export function SessionControls(props: SessionControlsProps) {
                   <option value="model_default">
                     {copy.settings.options.thinkingLevel.model_default}
                   </option>
-                  <option value="minimal">
+                  <option value="minimal" disabled={modelProfile.requiresThinking}>
                     {copy.settings.options.thinkingLevel.minimal}
                   </option>
                   <option value="low">{copy.settings.options.thinkingLevel.low}</option>
@@ -709,7 +625,7 @@ export function SessionControls(props: SessionControlsProps) {
                 <span className="dock-label-with-help">
                   <span>{copy.settings.fields.thinkingBudget}</span>
                   <HelpTooltip
-                content={thinkingBudgetWarningText}
+                content={thinkingBudgetUnsupportedReason}
                     ariaLabel={settingsHelp.iconAriaLabel}
                     variant={!thinkingBudgetSupported ? "warning" : "help"}
                   />
@@ -767,7 +683,7 @@ export function SessionControls(props: SessionControlsProps) {
                 <span className="dock-label-with-help">
                   <span>{copy.settings.fields.affectiveDialog}</span>
                   <HelpTooltip
-                content={affectiveWarningText}
+                content={affectiveUnsupportedReason}
                     ariaLabel={settingsHelp.iconAriaLabel}
                     variant={affectiveModelUnsupported ? "warning" : "help"}
                   />

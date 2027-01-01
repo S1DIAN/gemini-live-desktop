@@ -14,8 +14,9 @@ export default defineConfig({
     }
   },
   build: {
+    target: "chrome120",
     outDir: "dist/renderer",
-    emptyOutDir: false
+    emptyOutDir: true
   },
   server: {
     host: "127.0.0.1",

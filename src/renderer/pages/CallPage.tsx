@@ -7,12 +7,11 @@ import {
   areMediaControlsEnabled,
   isConnectionBusy
 } from "@renderer/state/sessionStatus";
+import { resolveLiveModelProfile } from "@shared/types/liveModelProfile";
 import { useSettingsStore } from "@renderer/state/settingsStore";
 import { useTranscriptStore } from "@renderer/state/transcriptStore";
 import { useDiagnosticsStore } from "@renderer/state/diagnosticsStore";
-import { AudioInputController } from "@renderer/services/audio/audioInputController";
-import { ScreenCaptureController } from "@renderer/services/media/screenCaptureController";
-import { CameraCaptureController } from "@renderer/services/media/cameraCaptureController";
+import { audioController, screenController, cameraController, stopCapture } from "@renderer/services/media/sessionCapture";
 import { ProactiveOrchestrator } from "@renderer/services/live/proactiveOrchestrator";
 import { proactivityMetricsTracker } from "@renderer/services/live/proactivityMetricsTracker";
 import { liveClientAdapter } from "@renderer/services/live/liveClientAdapter";
@@ -21,9 +20,6 @@ import type { VoiceTurnTelemetryEvent } from "@shared/types/live";
 import { PageHeader } from "@renderer/components/layout/PageHeader";
 import type { DisplaySourceDescriptor } from "@shared/types/ipc";
 
-const audioController = new AudioInputController();
-const screenController = new ScreenCaptureController();
-const cameraController = new CameraCaptureController();
 const proactive = new ProactiveOrchestrator();
 const VISUAL_FRAME_RESUME_DELAY_MS = 1200;
 
@@ -43,7 +39,9 @@ interface QuickDevicesState {
 export function CallPage() {
   const session = useSessionStore();
   const settingsStore = useSettingsStore();
-  const { copy } = useI18n();
+  const { copy, locale } = useI18n();
+  const profile = resolveLiveModelProfile(settingsStore.settings.api.model);
+  const frameIntervalMs = profile.duplex ? 1000 : Math.max(profile.modern ? 1000 : 0, settingsStore.settings.visual.frameIntervalMs);
   const transcriptEntries = useTranscriptStore((state) => state.entries);
   const diagnosticsEvents = useDiagnosticsStore((state) => state.events);
   const appendDiagnostic = useDiagnosticsStore((state) => state.append);
@@ -183,26 +181,13 @@ export function CallPage() {
     if (session.micEnabled) {
       emitMicStreamPaused("session_teardown");
     }
-    await Promise.allSettled([
-      audioController.stop(),
-      screenController.stop(),
-      cameraController.stop()
-    ]);
-    session.setMicEnabled(false);
-    session.setScreenEnabled(false);
-    session.setCameraEnabled(false);
+    await stopCapture();
   }
 
   useEffect(() => {
-    if (
-      session.status !== "idle" &&
-      session.status !== "disconnected" &&
-      session.status !== "error"
-    ) {
-      return;
+    if (session.status === "disconnected" || session.status === "error") {
+      activeVoiceTurn.current = null;
     }
-
-    void stopAllLocalMedia();
   }, [session.status]);
 
   useEffect(() => {
@@ -231,10 +216,9 @@ export function CallPage() {
       tone: "error",
       text: error instanceof Error ? error.message : String(error)
     });
-    session.setStatus({
-      status: "error",
-      lastError: error instanceof Error ? error.message : String(error)
-    });
+    if (!mediaControlsEnabled) {
+      session.setStatus({ status: "error", lastError: error instanceof Error ? error.message : String(error) });
+    }
 
     appendDiagnostic({
       id: crypto.randomUUID(),
@@ -381,7 +365,7 @@ export function CallPage() {
 
   function shouldDeferVisualFrame(frameTimestamp: number): boolean {
     const proactiveMode = settingsStore.settings.api.proactiveMode;
-    if (proactiveMode === "off") {
+    if (proactiveMode === "off" || (profile.proactiveVideo && proactiveMode === "pure")) {
       return false;
     }
     const currentSession = useSessionStore.getState();
@@ -514,6 +498,11 @@ export function CallPage() {
     const vadThreshold = toVadThreshold(vadSensitivity);
     const stream = await audioController.start(settingsStore.settings.audio.inputDeviceId, {
       onChunk: (chunk, timestamp, meta) => {
+        if (profile.duplex) {
+          void sendAudioChunkWithRecovery(chunk, timestamp, undefined, meta.frameIndex, meta.volumeLevel)
+            .catch(error => handleTransportFailure("microphone", error));
+          return;
+        }
         let currentTurn = activeVoiceTurn.current;
         if (!currentTurn && meta.volumeLevel >= vadThreshold) {
           const turnId = crypto.randomUUID();
@@ -645,7 +634,7 @@ export function CallPage() {
     session.setMicEnabled(true);
   }
 
-  async function onToggleScreen() {
+  async function onToggleScreen(sourceId = settingsStore.settings.visual.screenSourceId) {
     if (session.screenEnabled) {
       await screenController.stop();
       session.setScreenEnabled(false);
@@ -653,7 +642,7 @@ export function CallPage() {
     }
 
     assertMediaSessionReady(copy.callPage.actionNames.shareScreen);
-    if (!settingsStore.settings.visual.screenSourceId) {
+    if (!sourceId) {
       setActionMessage({
         tone: "error",
         text: copy.callPage.messages.selectScreenFirst
@@ -669,8 +658,8 @@ export function CallPage() {
     }
 
     await screenController.start({
-      sourceId: settingsStore.settings.visual.screenSourceId,
-      frameIntervalMs: settingsStore.settings.visual.frameIntervalMs,
+      sourceId,
+      frameIntervalMs,
       jpegQuality: settingsStore.settings.visual.jpegQuality,
       previewElement: settingsStore.settings.visual.previewEnabled
         ? screenPreviewRef.current
@@ -693,7 +682,10 @@ export function CallPage() {
           throw error;
         }
       },
-      onDiff: (score, frameTimestamp) => {
+      onDiff: settingsStore.settings.api.proactiveMode === "off" ||
+        (profile.proactiveVideo && settingsStore.settings.api.proactiveMode === "pure")
+        ? undefined : (score, frameTimestamp) => {
+        const session = useSessionStore.getState();
         const proactiveMode = settingsStore.settings.api.proactiveMode;
         const tunedThreshold = toEffectiveProactiveThreshold(
           proactiveMode,
@@ -797,7 +789,7 @@ export function CallPage() {
     session.setScreenEnabled(true);
   }
 
-  async function onToggleCamera() {
+  async function onToggleCamera(deviceId = settingsStore.settings.visual.cameraDeviceId) {
     if (session.cameraEnabled) {
       await cameraController.stop();
       session.setCameraEnabled(false);
@@ -806,8 +798,8 @@ export function CallPage() {
 
     assertMediaSessionReady(copy.callPage.actionNames.startCamera);
     await cameraController.start({
-      deviceId: settingsStore.settings.visual.cameraDeviceId,
-      frameIntervalMs: settingsStore.settings.visual.frameIntervalMs,
+      deviceId,
+      frameIntervalMs,
       jpegQuality: settingsStore.settings.visual.jpegQuality,
       previewElement: settingsStore.settings.visual.previewEnabled
         ? cameraPreviewRef.current
@@ -829,23 +821,27 @@ export function CallPage() {
   }
 
   async function onStartCameraWithSource(sourceId: string) {
+    if (profile.duplex && session.screenEnabled) await onToggleScreen();
     settingsStore.update((draft) => {
       draft.visual.cameraDeviceId = sourceId;
       return draft;
     });
-    await onToggleCamera();
+    await onToggleCamera(sourceId);
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    setQuickDevices(current => ({ ...current, cameras: devices.filter(d => d.kind === "videoinput") }));
   }
 
   async function onStartScreenWithSource(sourceId: string) {
+    if (profile.duplex && session.cameraEnabled) await onToggleCamera();
     settingsStore.update((draft) => {
       draft.visual.screenSourceId = sourceId;
       return draft;
     });
-    await onToggleScreen();
+    await onToggleScreen(sourceId);
   }
 
   async function onSendText() {
-    if (!text.trim()) {
+    if (!text.trim() || profile.duplex || session.status !== "connected") {
       return;
     }
 
@@ -903,9 +899,9 @@ export function CallPage() {
     <section className="page call-page">
       <PageHeader title={copy.callPage.pageTitle} />
 
-      {actionMessage?.tone === "error" ? (
-        <div className={`feedback-banner feedback-${actionMessage.tone}`}>
-          {actionMessage.text}
+      {actionMessage?.tone === "error" || session.lastError ? (
+        <div className="feedback-banner feedback-error">
+          {session.lastError || actionMessage?.text}
         </div>
       ) : null}
 
@@ -937,6 +933,7 @@ export function CallPage() {
             </div>
           </section>
           <TranscriptPanel
+            duplex={profile.duplex}
             entries={transcriptEntries}
             composer={
               <div className="transcript-composer">
@@ -954,13 +951,15 @@ export function CallPage() {
                       void onSendText();
                     }
                   }}
-                  placeholder={copy.callPage.manualTextPlaceholder}
-                  disabled={connectionBusy}
+                  placeholder={profile.duplex
+                    ? locale === "ru" ? "Duplex • голос и видео, без текстовых сообщений" : "Duplex • voice and video only"
+                    : copy.callPage.manualTextPlaceholder}
+                  disabled={connectionBusy || profile.duplex}
                 />
                 <button
                   className="button-primary"
                   onClick={() => void onSendText()}
-                  disabled={connectionBusy || text.trim().length === 0}
+                  disabled={session.status !== "connected" || profile.duplex || text.trim().length === 0}
                 >
                   {copy.callPage.sendText}
                   <span aria-hidden="true">▷</span>

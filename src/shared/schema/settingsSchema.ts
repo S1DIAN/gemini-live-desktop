@@ -18,6 +18,7 @@ export const settingsSchema = z.object({
     apiVersion: z.enum(["v1beta", "v1alpha"]),
     voiceName: z.string().min(1),
     allowInterruption: z.boolean(),
+    googleSearch: z.boolean().default(false),
     speechLanguageCode: z.enum(LIVE_SPEECH_LANGUAGE_CODES),
     inputTranscriptionEnabled: z.boolean(),
     outputTranscriptionEnabled: z.boolean(),

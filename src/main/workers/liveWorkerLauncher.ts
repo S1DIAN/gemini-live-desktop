@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { app, MessageChannelMain, utilityProcess, type MessagePortMain, type UtilityProcess, type WebContents } from "electron";
 import path from "node:path";
-import type { DisconnectMode, EffectiveRuntimeConfig, MediaPortKind, VoiceTurnTelemetryEvent, WorkerCommand, WorkerConnectRequest, WorkerEvent, WorkerTextRequest } from "../../shared/types/live";
+import type { LiveContextUpdate, DisconnectMode, EffectiveRuntimeConfig, MediaPortKind, VoiceTurnTelemetryEvent, WorkerCommand, WorkerConnectRequest, WorkerEvent, WorkerTextRequest } from "../../shared/types/live";
 import type { DiagnosticsEvent } from "../../shared/types/diagnostics";
 import { toErrorDetails } from "../../shared/utils/errorDetails";
 
@@ -102,6 +102,10 @@ export class LiveWorkerLauncher {
     }
 
     await this.postCommand({ type: "disconnect", payload: { mode } });
+  }
+
+  async updateContext(payload: LiveContextUpdate): Promise<void> {
+    if (this.workerReady) await this.postCommand({ type: "update-context", payload });
   }
 
   async sendText(payload: WorkerTextRequest): Promise<void> {

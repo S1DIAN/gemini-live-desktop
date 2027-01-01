@@ -48,6 +48,7 @@ export interface EffectiveSessionSnapshot {
   apiVersion: ApiVersion;
   voiceName: string;
   allowInterruption: boolean;
+  googleSearch?: boolean;
   speechLanguageCode?: SpeechLanguageCode;
   speechLanguagePolicy: LiveSpeechLanguagePolicy;
   proactiveMode: ProactiveMode;
@@ -64,6 +65,7 @@ export interface EffectiveSessionSnapshot {
   contextWindowCompressionEnabled: boolean;
   sessionResumptionEnabled: boolean;
   customActivityDetectionEnabled: boolean;
+  manualVadEnabled?: boolean;
   vadSensitivity: number;
   silenceDurationMs: number;
   prefixPaddingMs: number;
@@ -98,6 +100,7 @@ export interface WorkerConnectRequest {
     apiVersion: ApiVersion;
     voiceName: string;
     allowInterruption: boolean;
+    googleSearch?: boolean;
     speechLanguageCode: SpeechLanguageCode;
     proactiveMode: ProactiveMode;
     thinkingMode: ThinkingMode;
@@ -252,7 +255,11 @@ export type VoiceTurnTelemetryEvent =
         | "playback";
     };
 
+export type LiveContextUpdate = Partial<Pick<WorkerConnectRequest["settings"],
+  "systemPrompt" | "proactiveCommentaryPolicy" | "googleSearch">>;
+
 export type WorkerCommand =
+  | { type: "update-context"; payload: LiveContextUpdate }
   | { type: "connect"; payload: WorkerConnectRequest }
   | { type: "disconnect"; payload?: { mode?: DisconnectMode } }
   | { type: "send-text"; payload: WorkerTextRequest }
@@ -267,7 +274,7 @@ export type WorkerEvent =
   | { type: "effective-config"; payload: EffectiveRuntimeConfig }
   | {
       type: "audio-output";
-      payload: { mimeType: string; data: number[]; turnId?: string };
+      payload: { mimeType: string; data: Uint8Array; turnId?: string };
     }
   | { type: "playback-clear" }
   | { type: "connect-result"; payload: { ok: boolean; reason?: string } };

@@ -17,6 +17,7 @@ import {
 import type {
   DisconnectMode,
   EffectiveRuntimeConfig,
+  LiveContextUpdate,
   MediaPortMessage,
   SessionStatePayload,
   VoiceTurnTelemetryEvent,
@@ -25,11 +26,15 @@ import type {
   WorkerTextRequest
 } from "../../shared/types/live";
 import { toErrorDetails } from "../../shared/utils/errorDetails";
+import { DuplexAdapter, type NativeCredentials } from "./duplexAdapter";
+import { resolveLiveModelProfile } from "../../shared/types/liveModelProfile";
+import { encodeMedia } from "./mediaCodec";
 import { buildBootstrap } from "./bootstrapBuilder";
 import { mapLiveServerMessage } from "./eventMapper";
 import { ReconnectManager } from "./reconnectManager";
 
 export interface SessionManagerCallbacks {
+  credentials?: NativeCredentials;
   emit: (event: WorkerEvent) => void;
 }
 
@@ -72,45 +77,46 @@ interface LiveAdapter {
   sendFrame(message: Extract<MediaPortMessage, { type: "visual-frame" }>): void;
   sendText(request: WorkerTextRequest): TextTransportMode | null;
   signalAudioStreamEnd(): void;
+  updateContext?(payload: LiveContextUpdate): void;
 }
 
 class GeminiLiveAdapter implements LiveAdapter {
-  private ai: GoogleGenAI | null = null;
+  private readonly controller = new AbortController();
+  private ready = false;
+  private activeSpeechId?: string;
+  private readonly preRoll: ArrayBuffer[] = [];
+  private preRollBytes = 0;
   private session: Session | null = null;
 
   constructor(
     private readonly request: WorkerConnectRequest,
     private readonly effectiveConfig: EffectiveRuntimeConfig,
     private readonly reconnectHandle: string | null,
-    private readonly callbacks: LiveCallbacks
+    private readonly callbacks: LiveCallbacks,
+    private readonly credentials?: NativeCredentials
   ) {}
 
   async connect(): Promise<void> {
-    this.ai = new GoogleGenAI({
-      apiKey: this.request.apiKey,
+    const snapshot = this.effectiveConfig.snapshot;
+    const profile = resolveLiveModelProfile(snapshot.model);
+    const ai = new GoogleGenAI({
+      apiKey: this.credentials ? await this.credentials.liveToken(snapshot.apiVersion) : this.request.apiKey,
       apiVersion: this.effectiveConfig.snapshot.apiVersion
     });
 
     const bootstrap = buildBootstrap(this.request, this.effectiveConfig);
-    const controller = new AbortController();
+    const controller = this.controller;
+    controller.signal.throwIfAborted();
     const timeout = setTimeout(() => {
       controller.abort(new Error("Live connect timed out"));
     }, LIVE_CONNECT_TIMEOUT_MS);
-    const thinkingConfig: NonNullable<LiveConnectConfig["thinkingConfig"]> = {
-      includeThoughts: this.effectiveConfig.snapshot.thinkingIncludeThoughts
-    };
-    const thinkingLevel = toThinkingLevel(
-      this.effectiveConfig.snapshot.thinkingLevel
-    );
-    if (thinkingLevel) {
-      thinkingConfig.thinkingLevel = thinkingLevel;
+    const thinkingConfig: LiveConnectConfig["thinkingConfig"] = {};
+    if (snapshot.thinkingPolicy === "budget_primary") {
+      thinkingConfig.thinkingBudget = snapshot.thinkingBudget;
+    } else if (snapshot.thinkingPolicy === "level_primary") {
+      thinkingConfig.thinkingLevel = toThinkingLevel(snapshot.thinkingLevel);
     }
-    if (
-      this.effectiveConfig.snapshot.thinkingPolicy === "budget_primary" ||
-      this.effectiveConfig.snapshot.thinkingMode === "off"
-    ) {
-      thinkingConfig.thinkingBudget = this.effectiveConfig.snapshot.thinkingBudget;
-    }
+    if (snapshot.thinkingIncludeThoughts) thinkingConfig.includeThoughts = true;
     const speechConfig: NonNullable<LiveConnectConfig["speechConfig"]> = {
       voiceConfig: {
         prebuiltVoiceConfig: {
@@ -123,13 +129,15 @@ class GeminiLiveAdapter implements LiveAdapter {
         "explicit_supported" &&
       this.effectiveConfig.snapshot.speechLanguageCode
     ) {
-      speechConfig.languageCode = this.effectiveConfig.snapshot.speechLanguageCode;
+      const language = this.effectiveConfig.snapshot.speechLanguageCode;
+      speechConfig.languageCode = profile.modern ? (language === "ru" ? "ru-RU" : "en-US") : language;
     }
     const config: LiveConnectConfig = {
       abortSignal: controller.signal,
       responseModalities: [Modality.AUDIO],
       systemInstruction: bootstrap.systemInstruction,
-      thinkingConfig,
+      thinkingConfig: Object.values(thinkingConfig).some(v => v !== undefined) ? thinkingConfig : undefined,
+      tools: snapshot.googleSearch ? [{ googleSearch: {} }] : undefined,
       speechConfig,
       mediaResolution: toMediaResolution(
         this.effectiveConfig.snapshot.mediaResolution
@@ -149,12 +157,12 @@ class GeminiLiveAdapter implements LiveAdapter {
       },
       enableAffectiveDialog:
         this.effectiveConfig.snapshot.affectiveDialogEnabled || undefined,
-      proactivity: this.effectiveConfig.snapshot.proactiveAudioEnabled
-        ? { proactiveAudio: true }
-        : undefined,
+      proactivity: profile.proactiveVideo && snapshot.proactiveMode === "pure"
+        ? { proactiveVideo: true }
+        : !profile.modern && snapshot.proactiveAudioEnabled ? { proactiveAudio: true } : undefined,
       realtimeInputConfig: {
-        automaticActivityDetection:
-          this.effectiveConfig.snapshot.customActivityDetectionEnabled
+        automaticActivityDetection: snapshot.manualVadEnabled ? { disabled: true } :
+          snapshot.customActivityDetectionEnabled
             ? {
                 disabled: false,
                 startOfSpeechSensitivity: toStartSensitivity(
@@ -177,11 +185,30 @@ class GeminiLiveAdapter implements LiveAdapter {
     };
 
     try {
-      this.session = await this.ai.live.connect({
+      const session = await ai.live.connect({
         model: this.effectiveConfig.snapshot.model,
         config,
-        callbacks: this.callbacks
+        callbacks: {
+          onmessage: message => {
+            if (!controller.signal.aborted) this.callbacks.onmessage(message);
+          },
+          onerror: error => {
+            if (this.ready) this.callbacks.onerror?.(error);
+          },
+          onclose: event => {
+            if (!this.ready) return;
+            this.ready = false;
+            this.callbacks.onclose?.(event);
+          }
+        }
       });
+      if (controller.signal.aborted) {
+        session.close();
+        controller.signal.throwIfAborted();
+      }
+      this.session = session;
+      this.ready = true;
+      this.callbacks.onopen?.();
     } catch (error) {
       if (controller.signal.aborted) {
         throw new Error(
@@ -193,7 +220,7 @@ class GeminiLiveAdapter implements LiveAdapter {
       clearTimeout(timeout);
     }
 
-    if (bootstrap.startupTurn) {
+    if (bootstrap.startupTurn && !this.reconnectHandle) {
       this.sendText({
         text: bootstrap.startupTurn,
         hidden: true,
@@ -203,23 +230,70 @@ class GeminiLiveAdapter implements LiveAdapter {
   }
 
   async disconnect(): Promise<void> {
+    this.ready = false;
+    this.controller.abort();
     this.session?.close();
     this.session = null;
   }
 
   sendAudio(message: Extract<MediaPortMessage, { type: "audio-chunk" }>): void {
-    this.session?.sendRealtimeInput({
-      audio: {
-        data: Buffer.from(message.buffer).toString("base64"),
-        mimeType: message.mimeType
+    if (!this.session) return;
+    if (this.effectiveConfig.snapshot.manualVadEnabled) {
+      // The audio port preserves ordering even if telemetry IPC arrives late.
+      if (this.activeSpeechId && message.turnId !== this.activeSpeechId) this.endSpeech();
+      if (!message.turnId) {
+        const maxBytes = this.effectiveConfig.snapshot.prefixPaddingMs * 32;
+        this.preRoll.push(message.buffer);
+        this.preRollBytes += message.buffer.byteLength;
+        while (this.preRollBytes > maxBytes && this.preRoll.length) {
+          this.preRollBytes -= this.preRoll.shift()!.byteLength;
+        }
+        return;
       }
+      if (!this.activeSpeechId) {
+        this.activeSpeechId = message.turnId;
+        this.session.sendRealtimeInput({ activityStart: {} });
+        for (const buffer of this.preRoll) this.uploadAudio(buffer);
+        this.preRoll.length = this.preRollBytes = 0;
+      }
+    }
+    this.uploadAudio(message.buffer);
+  }
+
+  updateContext(payload: LiveContextUpdate) {
+    if (!this.session || !this.ready) return;
+    const settings = { ...this.request.settings, ...payload };
+    const changed = settings.systemPrompt !== this.request.settings.systemPrompt ||
+      settings.proactiveCommentaryPolicy !== this.request.settings.proactiveCommentaryPolicy;
+    const searchChanged = settings.googleSearch !== this.request.settings.googleSearch;
+    if (!changed && !searchChanged) return;
+    this.session.sendContextUpdate({
+      systemInstruction: changed
+        ? buildBootstrap({ ...this.request, settings }, this.effectiveConfig).systemInstruction
+        : undefined,
+      tools: searchChanged ? { tools: settings.googleSearch ? [{ googleSearch: {} }] : [] } : undefined
     });
+    this.request.settings = settings;
+    this.effectiveConfig.snapshot.googleSearch = settings.googleSearch;
+    const decision = this.effectiveConfig.diagnostics.find(item => item.field === "tools.googleSearch");
+    if (decision) decision.action = settings.googleSearch ? "kept" : "disabled";
+  }
+
+  private uploadAudio(buffer: ArrayBuffer) {
+    this.session?.sendRealtimeInput({
+      audio: { data: encodeMedia(buffer), mimeType: "audio/pcm;rate=16000" }
+    });
+  }
+
+  private endSpeech() {
+    if (this.activeSpeechId) this.session?.sendRealtimeInput({ activityEnd: {} });
+    this.activeSpeechId = undefined;
   }
 
   sendFrame(message: Extract<MediaPortMessage, { type: "visual-frame" }>): void {
     this.session?.sendRealtimeInput({
       video: {
-        data: Buffer.from(message.buffer).toString("base64"),
+        data: encodeMedia(message.buffer),
         mimeType: message.mimeType
       }
     });
@@ -245,9 +319,12 @@ class GeminiLiveAdapter implements LiveAdapter {
   }
 
   signalAudioStreamEnd(): void {
-    this.session?.sendRealtimeInput({
-      audioStreamEnd: true
-    });
+    if (this.effectiveConfig.snapshot.manualVadEnabled) {
+      this.endSpeech();
+      this.preRoll.length = this.preRollBytes = 0;
+    } else {
+      this.session?.sendRealtimeInput({ audioStreamEnd: true });
+    }
   }
 }
 
@@ -377,16 +454,21 @@ export class LiveSessionManager {
     this.emitState("connecting");
     this.reconnectManager.reset();
 
+    const adapter = this.createAdapter(request, effectiveConfig);
+    this.adapter = adapter;
     try {
-      this.adapter = this.createAdapter(request, effectiveConfig);
-      await this.adapter.connect();
+      await adapter.connect();
+      if (this.adapter !== adapter || this.manualDisconnect) throw new Error("Connection canceled");
       this.emit({
         type: "effective-config",
         payload: effectiveConfig
       });
     } catch (error) {
+      if (this.adapter !== adapter || this.manualDisconnect) throw error;
+      this.reconnectManager.reset();
       this.adapter = null;
-      this.connectConfigLocked = false;
+      await adapter.disconnect().catch(() => undefined);
+      this.clearSessionContinuationState();
       this.clearUserSpeechActivity();
       const message = error instanceof Error ? error.message : String(error);
       this.emitState("error", message);
@@ -421,16 +503,32 @@ export class LiveSessionManager {
     this.clearUserSpeechActivity();
     this.emit({ type: "playback-clear" });
     this.emitState("disconnecting");
+    const adapter = this.adapter;
+    this.adapter = null;
     try {
-      this.adapter?.signalAudioStreamEnd();
-      await this.adapter?.disconnect();
-      this.adapter = null;
-      if (mode === "terminate") {
+      try {
+        adapter?.signalAudioStreamEnd();
+      } finally {
+        await adapter?.disconnect();
+      }
+    } finally {
+      if (mode === "terminate" || !this.effectiveConfig?.snapshot.sessionResumptionEnabled) {
         this.clearSessionContinuationState();
       }
       this.emitState("disconnected");
-    } finally {
       this.disconnectInProgress = false;
+    }
+  }
+
+  updateContext(payload: LiveContextUpdate) {
+    const effective = this.effectiveConfig;
+    if (!effective || !resolveLiveModelProfile(effective.snapshot.model).contextUpdates ||
+        !this.adapter?.updateContext || this.manualDisconnect) return;
+    try {
+      this.adapter.updateContext(payload);
+      this.emit({ type: "effective-config", payload: effective });
+    } catch {
+      this.emitLatencyDiagnostic("context_update_failed", { timestamp: Date.now() }, "warn", "session");
     }
   }
 
@@ -460,6 +558,7 @@ export class LiveSessionManager {
   }
 
   handleVoiceTurnEvent(event: VoiceTurnTelemetryEvent): void {
+    if (this.manualDisconnect || this.effectiveConfig?.snapshot.modelPreset === "duplex_1") return;
     if (event.event === "mic_capture_started") {
       this.emitLatencyDiagnostic("mic_capture_started", {
         timestamp: event.timestamp,
@@ -532,7 +631,7 @@ export class LiveSessionManager {
         this.emitLatencyDiagnostic("client_turn_commit_sent", {
           turnId: turn.turnId,
           timestamp: event.timestamp,
-          commitMode: "implicit_auto_activity_detection",
+          commitMode: this.effectiveConfig?.snapshot.manualVadEnabled ? "explicit_activity" : "implicit_auto_activity_detection",
           explicitCommitSent: false,
           frameIndex: event.frameIndex,
           speechDurationMs: event.speechDurationMs,
@@ -624,10 +723,17 @@ export class LiveSessionManager {
     }
 
     if (message.type === "audio-chunk") {
-      this.userSpeaking = true;
-      this.scheduleUserSpeechReset();
+      if (this.effectiveConfig?.snapshot.modelPreset === "duplex_1") {
+        this.adapter.sendAudio(message);
+        return;
+      }
+      if (message.turnId || message.volumeLevel === undefined) {
+        const started = !this.userSpeaking;
+        this.userSpeaking = true;
+        this.scheduleUserSpeechReset();
+        if (started) this.emitState("connected");
+      }
       this.handleAudioChunk(message);
-      this.emitState("connected");
       return;
     }
 
@@ -670,7 +776,12 @@ export class LiveSessionManager {
 
       const serverContent = message.serverContent;
       const previousWaitingForInput = this.waitingForInput;
-      const nextWaitingForInput = serverContent?.waitingForInput ?? false;
+      const nextWaitingForInput = serverContent?.waitingForInput ?? previousWaitingForInput;
+      const wasSpeaking = this.modelSpeaking;
+      const wasUserSpeaking = this.userSpeaking;
+      const processing = serverContent?.interactionStatus === "IN_PROGRESS";
+      const finished = !processing && (serverContent?.interactionStatus === "IDLE" ||
+        serverContent?.turnComplete || serverContent?.generationComplete);
       const voiceActivityType = message.voiceActivity?.voiceActivityType;
       const vadSignalType = message.voiceActivityDetectionSignal?.vadSignalType;
       if (voiceActivityType) {
@@ -794,7 +905,7 @@ export class LiveSessionManager {
           this.emitLatencyDiagnostic("first_model_audio_received", {
             turnId: responseTurnId,
             timestamp: receivedAt,
-            chunkSize: audioData ? Buffer.from(audioData, "base64").length : 0,
+            chunkSize: Math.floor(audioData.replace(/=+$/, "").length * 0.75),
             audioFormat:
               firstAudioPart?.inlineData?.mimeType ?? "audio/pcm;rate=24000",
             sessionId: this.sessionId
@@ -850,7 +961,7 @@ export class LiveSessionManager {
         );
       }
 
-      if ((serverContent?.generationComplete || serverContent?.turnComplete) && responseTurnId) {
+      if (finished && responseTurnId) {
         this.flushTurnModelThought(responseTurnId, receivedAt);
         this.flushTurnModelTranscript(responseTurnId, receivedAt);
         const turn = this.ensureTurnContext(responseTurnId);
@@ -863,9 +974,9 @@ export class LiveSessionManager {
               turn.modelResponseStartedAt !== undefined
                 ? Math.max(0, receivedAt - turn.modelResponseStartedAt)
                 : null,
-            completionReason: serverContent.interrupted
+            completionReason: serverContent?.interrupted
               ? "interrupted"
-              : serverContent.generationComplete
+              : serverContent?.generationComplete
                 ? "generation_complete"
                 : "turn_complete",
             sessionId: this.sessionId
@@ -877,7 +988,7 @@ export class LiveSessionManager {
         this.activeModelTurnId = null;
       }
       if (
-        (serverContent?.generationComplete || serverContent?.turnComplete) &&
+        finished &&
         !responseTurnId
       ) {
         this.flushAutonomousModelThought(receivedAt);
@@ -885,14 +996,18 @@ export class LiveSessionManager {
         this.autonomousResponseActive = false;
       }
 
-      if (serverContent?.generationComplete) {
+      if (finished) {
         this.modelSpeaking = false;
       }
       if (serverContent?.inputTranscription?.finished) {
         this.clearUserSpeechActivity();
       }
 
-      this.emitState("connected");
+      if (message.setupComplete || message.sessionResumptionUpdate || finished ||
+          wasSpeaking !== this.modelSpeaking || wasUserSpeaking !== this.userSpeaking ||
+          previousWaitingForInput !== nextWaitingForInput) {
+        this.emitState("connected");
+      }
     },
     onerror: (error) => {
       const timestamp = Date.now();
@@ -960,6 +1075,11 @@ export class LiveSessionManager {
 
       this.adapter = null;
       this.clearUserSpeechActivity();
+      if (isPermanentFailure(event.reason) || event.code === 1008) {
+        this.clearSessionContinuationState();
+        this.emitState("error", event.reason || "Live setup rejected");
+        return;
+      }
       this.emitState("reconnecting");
       this.scheduleReconnect();
     }
@@ -969,14 +1089,27 @@ export class LiveSessionManager {
     request: WorkerConnectRequest,
     effectiveConfig: EffectiveRuntimeConfig
   ): LiveAdapter {
-    return request.useMock
-      ? new MockLiveAdapter(effectiveConfig, this.liveCallbacks)
-      : new GeminiLiveAdapter(
-          request,
-          effectiveConfig,
-          this.reconnectHandle,
-          this.liveCallbacks
-        );
+    if (request.useMock) return new MockLiveAdapter(effectiveConfig, this.liveCallbacks);
+    if (effectiveConfig.snapshot.modelPreset === "duplex_1") {
+      return new DuplexAdapter(request, effectiveConfig, this.callbacks.emit,
+        () => this.liveCallbacks.onopen?.(),
+        (source, active) => {
+          const field = source === "model" ? "modelSpeaking" : "userSpeaking";
+          if (this[field] !== active) {
+            this[field] = active;
+            this.emitState("connected");
+          }
+        },
+        (reason) => {
+          this.clearUserSpeechActivity();
+          this.adapter = null;
+          this.clearSessionContinuationState();
+          this.emit({ type: "playback-clear" });
+          this.emitState("error", reason);
+        }, this.callbacks.credentials);
+    }
+    return new GeminiLiveAdapter(request, effectiveConfig, this.reconnectHandle,
+      this.liveCallbacks, this.callbacks.credentials);
   }
 
   private scheduleReconnect(lastError?: string): void {
@@ -985,11 +1118,14 @@ export class LiveSessionManager {
         return;
       }
 
+      const adapter = this.createAdapter(this.connectRequest, this.effectiveConfig);
+      this.adapter = adapter;
       try {
-        this.adapter = this.createAdapter(this.connectRequest, this.effectiveConfig);
-        await this.adapter.connect();
+        await adapter.connect();
       } catch (error) {
+        if (this.manualDisconnect || this.adapter !== adapter) return;
         this.adapter = null;
+        await adapter.disconnect().catch(() => undefined);
         const message = error instanceof Error ? error.message : String(error);
         this.emit({
           type: "diagnostics",
@@ -1005,6 +1141,11 @@ export class LiveSessionManager {
             }
           }
         });
+        if (isPermanentFailure(message) || this.reconnectManager.reconnectCount >= 5) {
+          this.clearSessionContinuationState();
+          this.emitState("error", message);
+          return;
+        }
         this.emitState("reconnecting", message);
         this.scheduleReconnect(message);
       }
@@ -1443,6 +1584,10 @@ export class LiveSessionManager {
   }
 }
 
+function isPermanentFailure(reason: string): boolean {
+  return /quota|resource.exhausted|invalid.argument|permission.denied|api.key|not.found|HTTP (400|401|403|404|429)/i.test(reason);
+}
+
 function toStartSensitivity(value: number): StartSensitivity {
   return value >= 0.5
     ? StartSensitivity.START_SENSITIVITY_HIGH
@@ -1557,6 +1702,8 @@ function toTurnCoverage(
   value: EffectiveRuntimeConfig["snapshot"]["turnCoveragePolicy"]
 ): TurnCoverage {
   switch (value) {
+    case "all_video":
+      return TurnCoverage.TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO;
     case "turn_includes_only_activity":
     default:
       return TurnCoverage.TURN_INCLUDES_ONLY_ACTIVITY;

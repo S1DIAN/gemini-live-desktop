@@ -122,6 +122,11 @@ parentPort.on("message", async (event: MessageEvent) => {
     return;
   }
 
+  if (message.type === "update-context") {
+    sessionManager.updateContext(message.payload);
+    return;
+  }
+
   if (message.type === "send-text") {
     sessionManager.sendText(message.payload);
     return;

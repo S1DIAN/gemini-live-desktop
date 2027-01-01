@@ -59,27 +59,18 @@ function createAutosaveController(
   get: () => SettingsStoreState
 ): Pick<SettingsStoreState, "queueAutosave" | "flushAutosave"> {
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
-  let saveInFlight = false;
-  let saveQueued = false;
+  let inFlight: Promise<void> = Promise.resolve();
 
-  const persistLatest = async (): Promise<void> => {
-    if (saveInFlight) {
-      saveQueued = true;
-      return;
-    }
-
-    saveInFlight = true;
-    try {
-      const settingsToSave = applyAutoApiVersion(structuredClone(get().settings));
-      const settings = await window.appApi.settings.saveSettings(settingsToSave);
-      set({ settings: applyAutoApiVersion(settings) });
-    } finally {
-      saveInFlight = false;
-      if (saveQueued) {
-        saveQueued = false;
-        await persistLatest();
-      }
-    }
+  const persistLatest = () => {
+    const snapshot = get().settings;
+    // A delayed disk write must not overwrite edits made while it was in flight.
+    inFlight = inFlight.catch(() => undefined).then(async () => {
+      const settings = await window.appApi.settings.saveSettings(
+        applyAutoApiVersion(structuredClone(snapshot))
+      );
+      if (get().settings === snapshot) set({ settings: applyAutoApiVersion(settings) });
+    });
+    return inFlight;
   };
 
   return {
