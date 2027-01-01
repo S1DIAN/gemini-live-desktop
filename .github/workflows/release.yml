@@ -1,4 +1,4 @@
-name: Release Windows Installer
+name: Release Windows builds
 
 on:
   push:
@@ -38,9 +38,18 @@ jobs:
       - name: Build and test the portable WebView2 app
         run: |
           npm run test:native
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run dist:native
 
+      - name: Package standalone native executable
+        shell: pwsh
+        run: |
+          $dir = "artifacts/Gemini Live Desktop"
+          if (Test-Path "$dir/WebView2Loader.dll") { throw "Expected the MSVC build with a static loader" }
+          Copy-Item "$dir/Gemini Live Desktop.exe" "artifacts/Gemini-Live-Desktop-Windows-x64.exe"
+
       - name: Publish GitHub release assets
+        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

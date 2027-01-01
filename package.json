@@ -1,6 +1,6 @@
 {
   "name": "gemini-live-desktop",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Windows desktop client for Gemini Live",
   "main": "dist/main/app.js",
   "author": "Codex",
@@ -19,7 +19,7 @@
     "generate:voice-previews": "node scripts/generate-voice-previews.mjs",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "vitest run",
-    "dist:win": "npm run build && electron-builder --win nsis portable"
+    "dist:win": "npm run build && electron-builder --win nsis portable --publish never"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.8",
