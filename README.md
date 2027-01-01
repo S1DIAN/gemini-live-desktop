@@ -1,43 +1,70 @@
-﻿# Gemini Live Desktop
+# Gemini Live Desktop
 
-> ⚠️ This is an unofficial desktop client for Google Gemini Live.
-> This project is not affiliated with, endorsed by, or sponsored by Google.
+**Talk to Gemini while you work. Share a window, ask a question out loud, and keep your hands on the keyboard.**
 
-Gemini Live Desktop is a Windows desktop app for running real-time Gemini Live sessions in one place. It is designed for people who want voice-first conversations, optional camera/screen context, and clear diagnostics when tuning reliability and latency.
+Gemini Live Desktop brings voice, screen sharing, camera input and a running transcript into one Windows app. Choose what Gemini can see, when it can speak up and how easily you can interrupt it.
 
-## Why This Desktop App
+**Windows x64** · Rust + Tauri · English and Russian interface · Bring your own Gemini API key
 
-I built this desktop client because, at that time, proactive mode did not work reliably for me in Google AI Studio. It was also hard to track what was failing and why due to limited diagnostics visibility. In this app, I added more flexible controls and clearer insight into live-session behavior, so proactive flows can be tuned and debugged more precisely.
+[Releases](https://github.com/S1DIAN/gemini-live-desktop/releases) · [Quick start](#quick-start) · [Choose a model](#choose-a-model) · [Build from source](#build-and-test)
 
-## Model Options
+## Try it in a real conversation
 
-- `gemini-2.5-flash-native-audio-preview-12-2025` (`Gemini 2.5 Flash Native Audio`) is the default profile for native-audio conversations.
-- `gemini-3.1-flash-live-preview` (`Gemini 3.1 Flash Live Preview`) is the newest supported live profile in this app.
+| What you're doing | What to try |
+| --- | --- |
+| Debugging a build | Share your terminal and ask “Which line is the first actual error?” Run the fix and ask what changed. |
+| Learning a new app | Share the app window and say “Guide me one step at a time. Wait until I finish each step.” |
+| Practicing spoken English | Choose Duplex 1, put on headphones and rehearse an interview. Ask follow-up questions while Gemini is speaking, then review the captions. |
+| Working away from the keyboard | Turn on the camera, point it at your project and ask Gemini to describe what it sees. |
 
-## What This App Gives You
+## Quick start
 
-- A local single-user desktop client with encrypted Gemini API key storage.
-- Quick model switching between `Gemini 2.5 Flash Native Audio` and the newer `Gemini 3.1 Flash Live Preview`.
-- Real-time session controls for microphone, camera, screen sharing, and interruption behavior.
-- Chat-style transcript UI with turn-final model responses and optional collapsible thinking metadata.
-- Fast runtime tuning for model, voice, assistant mode, and thinking settings (with autosave).
-- Diagnostics tooling for reconnect issues, turn latency checkpoints, and exportable session logs.
-- Runtime language switching (`English`/`Russian`) and resumable `Pause`/full-reset `Disconnect` flows.
+1. Open [Releases](https://github.com/S1DIAN/gemini-live-desktop/releases) and look for `Gemini-Live-Desktop-Windows-x64.zip`. If the portable build isn't listed yet, [build it locally](#build-and-test).
+2. Extract the entire ZIP and run **Gemini Live Desktop.exe**. Keep **WebView2Loader.dll** beside it. The app uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+3. Create a [Gemini API key](https://aistudio.google.com/apikey) and paste it into **Settings → API**. Settings save automatically.
+4. Start with **Gemini Live 1**. Open **Call**, connect and enable the microphone. Turn on screen sharing or the camera when you want visual help.
+5. Use **Pause** to keep a supported session available, or **Disconnect** to end the conversation.
 
-## Tech Stack
+> [!IMPORTANT]
+> Audio and shared visuals go to Google for processing. API usage may incur charges. Duplex sends silence to keep the connection active even with the microphone off. **Disconnect when finished.**
 
-- Electron 41
-- React 19
-- TypeScript 5.9
-- Vite 8
-- `@google/genai` 1.45
-- Zustand
-- Zod
-- electron-builder
+## Choose a model
+
+| Model | Behavior |
+| --- | --- |
+| [Gemini Live 1](https://ai.google.dev/gemini-api/docs/models/gemini-live-1) | New default, multilingual voice, video, text, fast default reasoning, optional low/medium/high reasoning and native proactive video. |
+| [Gemini Live Duplex 1](https://ai.google.dev/gemini-api/docs/live-api/duplex) | Simultaneous speech, rolling captions and one camera or screen feed at 1 FPS. Optimized for English. Low/medium/high reasoning. No discrete text, manual VAD, pause or cross-session resume. |
+| Gemini 4 Live | Alternative with thought summaries, reasoning levels and native proactive video. |
+| Gemini 3.8 Live / Extended Thinking | Automatic reasoning on the base model, low/medium/high on Extended. |
+| Gemini 3.1 Flash Live Preview / Gemini 2.5 Flash Native Audio | Original compatibility profiles with realtime text or budget controls respectively. |
+
+Availability and quotas depend on the Google project. The selector covers conversational models, excluding specialized translation, dictation and robotics endpoints.
+
+[Google's release notes](https://ai.google.dev/gemini-api/docs/changelog#12-16-2026) cover the new models. Access and quotas depend on your Google project.
+
+## Make it yours
+
+- **Voice** — Search 2,150 voice IDs on Live 1 and 4 Live. Try `ru-ru` for Russian voices. The original 30 voices include offline previews in English and Russian.
+- **Visual commentary** — Choose Off to ask questions yourself, Pure for native commentary on supported models, or Assisted for hints triggered by local frame changes.
+- **Live controls** — On Live 1 and 4 Live, toggle Google Search or edit the system instruction and leave the field to apply it mid-call. Disconnect before changing other setup options.
+- **Diagnostics** — Enable **Show Live Timing Panel** to see how long each turn takes. Review transcripts, reconnect events and optional reasoning summaries where supported.
+
+## Privacy and session behavior
+
+- The native host keeps the key encrypted with Windows DPAPI under `%APPDATA%/local.geminilive.desktop`. The WebView receives short-lived Google tokens. Each reconnect requests a new one. The separate Electron build uses Electron safeStorage.
+- Automatic speech detection is the default. Manual VAD uses the app's local sensitivity, prefix buffer and silence interval to send explicit activity boundaries on Bidi sessions.
+- Google Search is off by default. Enabling it allows external search queries and may add costs.
+- Diagnostic exports can contain session metadata. Review them before sharing. Never commit keys or diagnostic exports.
+- See [Live API capabilities](https://ai.google.dev/gemini-api/docs/live-api/capabilities), [sessions](https://ai.google.dev/gemini-api/docs/live-api/session-management) and [temporary credentials](https://ai.google.dev/gemini-api/docs/live-api/ephemeral-tokens).
+
+## Under the hood
+
+The portable app uses Rust and the system WebView2 runtime to avoid bundling a second browser engine. The Electron compatibility build shares the React interface, media controls and session logic. Each build has separate settings and key storage.
 
 ## Project Structure
 
 ```text
+src-tauri/    Rust host, DPAPI key storage and token issuance
 src/
   main/       Electron main process, storage, IPC, permissions, worker launch
   preload/    Narrow bridges exposed to the renderer
@@ -49,82 +76,28 @@ scripts/      Dev/build helpers
 docs/         Architecture and implementation notes
 ```
 
-Architecture boundaries and invariants: [docs/architecture.md](C:/Users/darkg/Desktop/New/docs/architecture.md).
+Architecture boundaries and invariants: [docs/architecture.md](docs/architecture.md).
 
-## Requirements
+## Build and test
 
-- Windows
-- Node.js 24+
-- npm 11+
-
-## Setup And Commands
+Use Windows x64, Node.js 24+, npm 11+ and [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/) including stable Rust, the MSVC C++ tools and WebView2. For the portable app, Electron installation scripts can be skipped.
 
 ```powershell
-npm install
-npm run dev
-npm run generate:voice-previews
+npm ci --ignore-scripts
 npm run typecheck
 npm test
-npm run build
-npm run dist:win
+npm run test:native
+npm run dist:native
 ```
 
-## Automated Releases
+The native UI builds into `out/native`. Cargo embeds it into the executable. The unpacked result is under `artifacts/Gemini Live Desktop/`, with a ZIP alongside it. The tests run offline once dependencies are installed.
 
-- Release publishing is automated with GitHub Actions in [.github/workflows/release.yml](C:/Users/darkg/Desktop/New/.github/workflows/release.yml).
-- Pushing a git tag triggers a Windows build and uploads installer assets to a GitHub Release for that tag.
-- Example release flow:
+For the Electron build, install dependencies with Electron's postinstall enabled, then use `npm run dev`, `npm run build` or `npm run dist:win`. The Electron clean step clears the artifacts directory, so build the portable ZIP last.
 
-```powershell
-git tag 0.1.1
-git push origin 0.1.1
-```
+Maintainers can refresh the voice ID catalog with `npm run update:voices` or recreate the original WAV examples with `npm run generate:voice-previews`. Both require `GEMINI_API_KEY` in the local environment. Neither is part of a normal build.
 
-## Workflow
-
-1. Start the app.
-2. Open Settings and paste a Gemini API key in the API field (saved automatically).
-3. Configure model, voice, interruption behavior (`Allow Interruption`), thinking mode (`off`/`auto`/`custom`), devices, visual settings, behavior (including proactive cooldown and significant-frame streak), and diagnostics options (changes are autosaved).
-4. Optionally pre-generate bundled voice previews (`en`/`ru`) by setting `GEMINI_API_KEY` and running `npm run generate:voice-previews` (use `-- --force` to regenerate existing files).
-5. Optionally open `Voice` dropdown and use `Play`/`Pause` next to any listed voice to preview it. The app first uses bundled local WAV previews (`assets/voice-previews`) and only falls back to Gemini TTS if a bundled sample is missing.
-6. Optionally enable `Show Live Timing Panel` in Diagnostics settings to surface per-turn latency checkpoints on the Call page.
-7. Return to the Call page and connect a live session.
-8. Enable microphone, camera, and screen capture as needed.
-9. Use realtime controls while connected.
-10. Use `Pause` to keep resumable state; use `Disconnect` for a full reset.
-11. Change connect-time options only after disconnect, then reconnect.
-12. Monitor transcript, diagnostics, proactive decisions, and optional live timing metrics in real time.
-
-## Security
-
-- Saved API keys never return to the renderer as plaintext.
-- The renderer never gets direct Node or Electron access.
-- Connect requests are blocked until capability normalization succeeds.
-- Connect and media controls always resolve to success or failure.
-- Media transport uses binary payloads through message channels.
-- Malformed media payloads are dropped with diagnostics warnings.
-- On Windows, closing the last app window attempts disconnect, then tears down the worker process tree if needed.
-
-## Notes
-
-- Default model: `gemini-2.5-flash-native-audio-preview-12-2025`.
-- Supported models are `gemini-2.5-flash-native-audio-preview-12-2025` and `gemini-3.1-flash-live-preview`.
-- API version and capability toggles are auto-normalized by selected model profile (`gemini 3.1 flash live preview` is fixed to `v1beta` and disables proactive/affective features).
-- Thinking behavior is model-profile aware: `gemini 2.5 flash native audio` remains budget-driven, while `gemini 3.1 flash live preview` is level-first.
-- Voice preview prioritizes bundled local WAV samples from `assets/voice-previews/{en,ru}` and falls back to Gemini TTS only when a sample is missing.
-- Bundled preview generation is available via `npm run generate:voice-previews` (`GEMINI_API_KEY` required), with per-request pacing and quota-backoff retry.
-- `Pause` preserves resumable state; `Disconnect` starts a fresh session next time.
-- Renderer language is stored locally and applied as a speech-language override on the next connect.
-- Default voice list uses Gemini TTS voice names.
-
-## Not Implemented Yet (Possible Next Steps)
-
-- Live API tools/function calling integration is not wired yet (`tools` in connect config, tool-call handling, and `sendToolResponse` flow).
-- Manual VAD signaling is not wired end-to-end yet (`activityStart` / `activityEnd`); automatic activity detection remains active.
-- Only prebuilt voices are supported in session speech config; replicated/custom voice and multi-speaker voice paths are not implemented.
-- Advanced generation controls are not exposed in app settings yet (`temperature`, `topP`, `topK`, `maxOutputTokens`, `seed`).
-- Speech-language options in runtime settings are currently limited to `en` and `ru`.
+[Release workflow](.github/workflows/release.yml) builds the Windows installer and portable ZIP when a release tag is pushed.
 
 ## License
 
-MIT
+MIT. This is an independent client, unaffiliated with Google.

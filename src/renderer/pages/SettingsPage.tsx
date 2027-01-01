@@ -3,26 +3,20 @@ import { useSettingsStore } from "@renderer/state/settingsStore";
 import { useSessionStore } from "@renderer/state/sessionStore";
 import { hasLiveSession } from "@renderer/state/sessionStatus";
 import { useI18n } from "@renderer/i18n/useI18n";
-import { LIVE_PREBUILT_VOICE_NAMES } from "@shared/constants/liveSpeech";
 import {
   THINKING_BUDGET_MAX,
   THINKING_BUDGET_MIN,
   type ThinkingMode
 } from "@shared/types/settings";
 import {
-  GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL,
-  GEMINI_3_1_FLASH_LIVE_PREVIEW_MODEL,
-  getLiveModelDisplayName,
-  resolveLiveModelProfile,
-  resolveLiveModelPreset,
-  resolveModelFromPreset,
-  type LiveModelPreset
+  LIVE_MODELS,
+  resolveLiveModelProfile
 } from "@shared/types/liveModelProfile";
 import { PageHeader } from "@renderer/components/layout/PageHeader";
 import { SectionCard } from "@renderer/components/layout/SectionCard";
 import { SettingsRow } from "@renderer/components/layout/SettingsRow";
 import { Switch } from "@renderer/components/ui/Switch";
-import { VoicePreviewButton } from "@renderer/components/VoicePreviewButton";
+import { VoiceMenu } from "@renderer/components/VoiceMenu";
 
 type SettingsSectionKey = "api" | "audio" | "visual" | "behavior" | "diagnostics";
 
@@ -37,6 +31,7 @@ export function SettingsPage() {
   const sessionConfigLocked =
     hasLiveSession(sessionStatus) || retainedSessionLock;
   const [apiKeyInput, setApiKeyInput] = useState("");
+  const [apiKeyError, setApiKeyError] = useState("");
   const [apiKeySaving, setApiKeySaving] = useState(false);
   const apiKeySaveInFlightRef = useRef(false);
   const lastSavedApiKeyRef = useRef("");
@@ -50,33 +45,7 @@ export function SettingsPage() {
     () => resolveLiveModelProfile(settings.api.model),
     [settings.api.model]
   );
-  const modelPreset = useMemo(
-    () => resolveLiveModelPreset(settings.api.model),
-    [settings.api.model]
-  );
-  const modelPresetLabel =
-    locale === "ru" ? "Пресет модели" : "Model Preset";
-  const modelPresetHelpText =
-    locale === "ru"
-      ? "Быстрый выбор совместимого профиля. Custom оставляет поле модели редактируемым вручную."
-      : "Quick selection of a compatible profile. Custom keeps model input fully manual.";
-  const modelPresetOptions: { value: LiveModelPreset; label: string }[] = useMemo(
-    () => [
-      {
-        value: "gemini_2_5",
-        label: "Gemini 2.5 Flash Native Audio"
-      },
-      {
-        value: "gemini_3_1",
-        label: "Gemini 3.1 Flash Live Preview"
-      },
-      {
-        value: "custom",
-        label: locale === "ru" ? "Custom (свой)" : "Custom"
-      }
-    ],
-    [locale]
-  );
+  const liveContext = sessionStatus === "connected" && modelProfile.contextUpdates;
   const proactiveModelUnsupported = !modelProfile.supportsProactiveAudio;
   const affectiveModelUnsupported = !modelProfile.supportsAffectiveDialog;
   const thinkingBudgetSupported = modelProfile.thinkingPolicy === "budget_primary";
@@ -95,51 +64,13 @@ export function SettingsPage() {
       : `Affective dialog is unavailable for model ${settings.api.model}.`
     : "";
 
-  const thinkingBudgetUnsupportedReason = !thinkingBudgetSupported
+  const thinkingBudgetUnsupportedReason = modelProfile.thinkingPolicy === "automatic"
+    ? locale === "ru" ? "Модель автоматически управляет размышлением." : "The model controls reasoning automatically."
+    : !thinkingBudgetSupported
     ? locale === "ru"
       ? `Для модели ${settings.api.model} бюджет размышления не настраивается вручную: используйте "Уровень размышления".`
       : `Thinking budget is not manually configurable for model ${settings.api.model}. Use Thinking Level instead.`
     : "";
-
-  const modelSelectorOptions = [
-    {
-      value: GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL,
-      label: getLiveModelDisplayName(GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL)
-    },
-    {
-      value: GEMINI_3_1_FLASH_LIVE_PREVIEW_MODEL,
-      label: getLiveModelDisplayName(GEMINI_3_1_FLASH_LIVE_PREVIEW_MODEL)
-    }
-  ] as const;
-  const proactiveUnavailableText = proactiveModelUnsupported
-    ? locale === "ru"
-      ? "Проактивный режим недоступен для Gemini 3.1 Flash. Переключитесь на Gemini 2.5."
-      : "Proactive mode is unavailable for Gemini 3.1 Flash. Switch to Gemini 2.5."
-    : undefined;
-  const affectiveUnavailableText = affectiveModelUnsupported
-    ? locale === "ru"
-      ? "Аффективный диалог недоступен для Gemini 3.1 Flash. Переключитесь на Gemini 2.5."
-      : "Affective dialog is unavailable for Gemini 3.1 Flash. Switch to Gemini 2.5."
-    : undefined;
-
-  const proactiveWarningText = proactiveModelUnsupported
-    ? locale === "ru"
-      ? "Проактивный режим недоступен для gemini 3.1 flash live preview. Переключитесь на gemini 2.5 flash native audio."
-      : "Proactive mode is unavailable for gemini 3.1 flash live preview. Switch to gemini 2.5 flash native audio."
-    : proactiveUnavailableText;
-  const affectiveWarningText = affectiveModelUnsupported
-    ? locale === "ru"
-      ? "Аффективный диалог недоступен для gemini 3.1 flash live preview. Переключитесь на gemini 2.5 flash native audio."
-      : "Affective dialog is unavailable for gemini 3.1 flash live preview. Switch to gemini 2.5 flash native audio."
-    : affectiveUnavailableText;
-
-  const voiceOptions = useMemo(() => {
-    const base = Array.from(LIVE_PREBUILT_VOICE_NAMES) as string[];
-    if (base.includes(settings.api.voiceName)) {
-      return base;
-    }
-    return [settings.api.voiceName, ...base];
-  }, [settings.api.voiceName]);
 
   const tabs: { key: SettingsSectionKey; label: string }[] = [
     { key: "api", label: settingsCopy.sections.api },
@@ -186,7 +117,10 @@ export function SettingsPage() {
     setApiKeySaving(true);
     try {
       await setApiKey(nextKey);
+      setApiKeyError("");
       lastSavedApiKeyRef.current = nextKey;
+    } catch {
+      setApiKeyError(locale === "ru" ? "Ключ не сохранён. Проверьте значение." : "Key not saved. Check the value.");
     } finally {
       apiKeySaveInFlightRef.current = false;
       setApiKeySaving(false);
@@ -261,6 +195,9 @@ export function SettingsPage() {
                 <div className="api-key-control">
                   <input
                     disabled={sessionConfigLocked || apiKeySaving}
+                    type="password"
+                    autoComplete="off"
+                    aria-invalid={!!apiKeyError}
                     value={apiKeyInput}
                     onChange={(event) => setApiKeyInput(event.target.value)}
                     onBlur={() => void persistApiKey(apiKeyInput)}
@@ -283,12 +220,14 @@ export function SettingsPage() {
                       apiKeyState.maskedLabel || settingsCopy.fields.pasteApiKey
                     }
                   />
+                  {apiKeyError && <span role="alert">{apiKeyError}</span>}
                   <button
                     className="button-secondary"
                     disabled={sessionConfigLocked || !apiKeyState.hasKey}
                     onClick={() => {
                       lastSavedApiKeyRef.current = "";
                       setApiKeyInput("");
+                      setApiKeyError("");
                       void clearApiKey();
                     }}
                   >
@@ -300,6 +239,11 @@ export function SettingsPage() {
             <SettingsRow
               label={settingsCopy.fields.model}
               helpText={settingsHelp.fields.model}
+              description={modelProfile.duplex
+                ? locale === "ru"
+                  ? "Duplex слушает и говорит одновременно. Оптимизирован для английского. Текст и возобновление недоступны. При отключённом микрофоне передаётся тишина, время сессии тарифицируется."
+                  : "Duplex listens while speaking. Optimized for English. No text turns or resume. Muting sends silence and session time is still billed."
+                : undefined}
               control={
                 <select
                   disabled={sessionConfigLocked}
@@ -311,12 +255,29 @@ export function SettingsPage() {
                     })
                   }
                 >
-                  {modelSelectorOptions.map((option) => (
+                  {LIVE_MODELS.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}
                     </option>
                   ))}
                 </select>
+              }
+            />
+            <SettingsRow
+              label="Google Search"
+              helpText={locale === "ru" ? "Разрешить поиск в интернете для ответов. Возможны дополнительные расходы." : "Allow web grounding for answers. Additional charges may apply."}
+              control={
+                <Switch
+                  checked={settings.api.googleSearch}
+                  disabled={sessionConfigLocked && !liveContext}
+                  onChange={(next) => {
+                    update(draft => {
+                      draft.api.googleSearch = next;
+                      return draft;
+                    });
+                    if (liveContext) void window.appApi.live.updateContext({ googleSearch: next });
+                  }}
+                />
               }
             />
             <SettingsRow
@@ -344,42 +305,20 @@ export function SettingsPage() {
                     </span>
                   </button>
                   {voicePickerOpen ? (
-                    <div className="voice-picker-menu">
-                      {voiceOptions.map((voiceName) => (
-                        <div key={voiceName} className="voice-picker-item">
-                          <VoicePreviewButton
-                            voiceName={voiceName}
-                            disabled={sessionConfigLocked}
-                            compact
-                            onError={(error) =>
-                              setVoicePreviewError(
-                                error instanceof Error
-                                  ? error.message
-                                  : String(error)
-                              )
-                            }
-                          />
-                          <button
-                            type="button"
-                            className={
-                              voiceName === settings.api.voiceName
-                                ? "voice-picker-option active"
-                                : "voice-picker-option"
-                            }
-                            onClick={() => {
-                              setVoicePreviewError("");
-                              setVoicePickerOpen(false);
-                              update((draft) => {
-                                draft.api.voiceName = voiceName;
-                                return draft;
-                              });
-                            }}
-                          >
-                            {voiceName}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
+                    <VoiceMenu
+                      selected={settings.api.voiceName}
+                      extended={modelProfile.extendedVoices}
+                      disabled={sessionConfigLocked}
+                      onError={error => setVoicePreviewError(error instanceof Error ? error.message : String(error))}
+                      onSelect={voiceName => {
+                        setVoicePreviewError("");
+                        setVoicePickerOpen(false);
+                        update(draft => {
+                          draft.api.voiceName = voiceName;
+                          return draft;
+                        });
+                      }}
+                    />
                   ) : null}
                 </div>
               }
@@ -389,8 +328,8 @@ export function SettingsPage() {
               helpText={settingsHelp.fields.allowInterruption}
               control={
                 <Switch
-                  checked={settings.api.allowInterruption}
-                  disabled={sessionConfigLocked}
+                  checked={modelProfile.duplex || settings.api.allowInterruption}
+                  disabled={sessionConfigLocked || modelProfile.duplex}
                   onChange={(next) =>
                     update((draft) => {
                       draft.api.allowInterruption = next;
@@ -406,7 +345,7 @@ export function SettingsPage() {
               description={thinkingBudgetUnsupportedReason || undefined}
               control={
                 <select
-                  disabled={sessionConfigLocked}
+                  disabled={sessionConfigLocked || modelProfile.requiresThinking || modelProfile.thinkingPolicy === "automatic"}
                   value={settings.api.thinkingMode}
                   onChange={(event) =>
                     update((draft) => {
@@ -479,7 +418,7 @@ export function SettingsPage() {
               control={
                 <Switch
                   checked={settings.api.thinkingIncludeThoughts}
-                  disabled={sessionConfigLocked}
+                  disabled={sessionConfigLocked || !modelProfile.supportsThoughts}
                   onChange={(next) =>
                     update((draft) => {
                       draft.api.thinkingIncludeThoughts = next;
@@ -494,7 +433,7 @@ export function SettingsPage() {
               helpText={settingsHelp.fields.thinkingLevel}
               control={
                 <select
-                  disabled={sessionConfigLocked}
+                  disabled={sessionConfigLocked || settings.api.thinkingMode === "off" || modelProfile.thinkingPolicy === "automatic"}
                   value={displayedThinkingLevel}
                   onChange={(event) =>
                     update((draft) => {
@@ -511,7 +450,7 @@ export function SettingsPage() {
                   <option value="model_default">
                     {settingsCopy.options.thinkingLevel.model_default}
                   </option>
-                  <option value="minimal">
+                  <option value="minimal" disabled={modelProfile.requiresThinking}>
                     {settingsCopy.options.thinkingLevel.minimal}
                   </option>
                   <option value="low">
@@ -560,11 +499,12 @@ export function SettingsPage() {
               helpText={settingsHelp.fields.autoActivityDetection}
               control={
                 <Switch
-                  checked={settings.audio.detection.enabled}
-                  disabled={sessionConfigLocked}
+                  checked={!modelProfile.duplex && !settings.audio.detection.manualMode && settings.audio.detection.enabled}
+                  disabled={sessionConfigLocked || modelProfile.duplex}
                   onChange={(next) =>
                     update((draft) => {
                       draft.audio.detection.enabled = next;
+                      if (next) draft.audio.detection.manualMode = false;
                       return draft;
                     })
                   }
@@ -576,8 +516,8 @@ export function SettingsPage() {
               helpText={settingsHelp.fields.manualVadMode}
               control={
                 <Switch
-                  checked={settings.audio.detection.manualMode}
-                  disabled={sessionConfigLocked}
+                  checked={!modelProfile.duplex && settings.audio.detection.manualMode}
+                  disabled={sessionConfigLocked || modelProfile.duplex}
                   onChange={(next) =>
                     update((draft) => {
                       draft.audio.detection.manualMode = next;
@@ -593,7 +533,7 @@ export function SettingsPage() {
               control={
                 <div className="range-input-row">
                   <input
-                    disabled={sessionConfigLocked}
+                    disabled={sessionConfigLocked || modelProfile.duplex}
                     type="range"
                     min="0"
                     max="1"
@@ -617,7 +557,7 @@ export function SettingsPage() {
               helpText={settingsHelp.fields.silenceDurationMs}
               control={
                 <input
-                  disabled={sessionConfigLocked}
+                  disabled={sessionConfigLocked || modelProfile.duplex}
                   type="number"
                   value={settings.audio.detection.silenceDurationMs}
                   onChange={(event) =>
@@ -634,7 +574,7 @@ export function SettingsPage() {
               helpText={settingsHelp.fields.prefixPaddingMs}
               control={
                 <input
-                  disabled={sessionConfigLocked}
+                  disabled={sessionConfigLocked || modelProfile.duplex}
                   type="number"
                   value={settings.audio.detection.prefixPaddingMs}
                   onChange={(event) =>
@@ -755,7 +695,7 @@ export function SettingsPage() {
             <SettingsRow
               label={settingsCopy.fields.proactiveMode}
               helpText={settingsHelp.fields.proactiveMode}
-              warningText={proactiveWarningText}
+              warningText={proactiveUnsupportedReason}
               muted={proactiveModelUnsupported}
               control={
                 <select
@@ -782,7 +722,7 @@ export function SettingsPage() {
             <SettingsRow
               label={settingsCopy.fields.affectiveDialog}
               helpText={settingsHelp.fields.affectiveDialog}
-              warningText={affectiveWarningText}
+              warningText={affectiveUnsupportedReason}
               muted={affectiveModelUnsupported}
               control={
                 <Switch
@@ -802,7 +742,11 @@ export function SettingsPage() {
               helpText={settingsHelp.fields.systemPrompt}
               control={
                 <textarea
-                  disabled={sessionConfigLocked}
+                  disabled={sessionConfigLocked && !liveContext}
+                  onBlur={event => {
+                    const value = event.currentTarget.value.trim();
+                    if (liveContext && value) void window.appApi.live.updateContext({ systemPrompt: value });
+                  }}
                   value={settings.behavior.systemPrompt}
                   onChange={(event) =>
                     update((draft) => {
@@ -818,7 +762,11 @@ export function SettingsPage() {
               helpText={settingsHelp.fields.proactivePolicy}
               control={
                 <textarea
-                  disabled={sessionConfigLocked}
+                  disabled={sessionConfigLocked && !liveContext}
+                  onBlur={event => {
+                    const value = event.currentTarget.value.trim();
+                    if (liveContext && value) void window.appApi.live.updateContext({ proactiveCommentaryPolicy: value });
+                  }}
                   value={settings.behavior.proactiveCommentaryPolicy}
                   onChange={(event) =>
                     update((draft) => {

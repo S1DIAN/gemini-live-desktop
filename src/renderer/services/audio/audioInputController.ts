@@ -89,12 +89,13 @@ export class AudioInputController {
     this.processor?.disconnect();
     this.source?.disconnect();
     this.stream?.getTracks().forEach((track) => track.stop());
-    await this.context?.close().catch(() => undefined);
+    const context = this.context;
     this.context = null;
     this.stream = null;
     this.source = null;
     this.processor = null;
     this.trackEndedHandler = null;
+    await context?.close().catch(() => undefined);
   }
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeSettingsRecord } from "../../src/shared/schema/settingsSchema";
 import {
+  GEMINI_LIVE_1,
   GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL,
   GEMINI_3_1_FLASH_LIVE_PREVIEW_MODEL
 } from "../../src/shared/types/liveModelProfile";
@@ -11,7 +12,7 @@ describe("normalizeSettingsRecord", () => {
       api: { model: "custom-model" }
     });
 
-    expect(normalized.api.model).toBe(GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL);
+    expect(normalized.api.model).toBe(GEMINI_LIVE_1);
     expect(normalized.api.apiVersion).toBe("v1beta");
     expect(normalized.visual.frameIntervalMs).toBeGreaterThan(0);
   });
@@ -19,6 +20,7 @@ describe("normalizeSettingsRecord", () => {
   it("forces v1alpha when proactive mode is enabled", () => {
     const normalized = normalizeSettingsRecord({
       api: {
+        model: GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL,
         apiVersion: "v1beta",
         proactiveMode: "assisted"
       }

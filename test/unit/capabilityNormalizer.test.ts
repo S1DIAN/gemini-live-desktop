@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { defaultSettings } from "../../src/shared/types/settings";
 import { normalizeConnectRequest } from "../../src/worker/live/capabilityNormalizer";
 import {
+  GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL,
   GEMINI_3_1_FLASH_LIVE_PREVIEW_MODEL
 } from "../../src/shared/types/liveModelProfile";
 
@@ -10,7 +11,7 @@ describe("normalizeConnectRequest", () => {
     const result = normalizeConnectRequest({
       apiKey: "key",
       settings: {
-        model: defaultSettings.api.model,
+        model: GEMINI_2_5_FLASH_NATIVE_AUDIO_MODEL,
         apiVersion: "v1beta",
         voiceName: defaultSettings.api.voiceName,
         allowInterruption: true,

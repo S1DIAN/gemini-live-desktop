@@ -1,3 +1,4 @@
+import { LIVE_MODELS } from "../types/liveModelProfile";
 import { z } from "zod";
 import { LIVE_SPEECH_LANGUAGE_CODES } from "../constants/liveSpeech";
 
@@ -52,10 +53,11 @@ export const sessionStateSchema = z.object({
   effectiveConfig: z
     .object({
       model: z.string(),
-      modelPreset: z.enum(["gemini_2_5", "gemini_3_1", "custom"]),
+      modelPreset: z.enum([...LIVE_MODELS.map(model => model.preset), "custom"]),
       apiVersion: z.enum(["v1beta", "v1alpha"]),
       voiceName: z.string(),
       allowInterruption: z.boolean(),
+      googleSearch: z.boolean().optional(),
       speechLanguageCode: z.enum(LIVE_SPEECH_LANGUAGE_CODES).optional(),
       speechLanguagePolicy: z.enum(["explicit_supported", "omit_explicit"]),
       proactiveMode: z.enum(["off", "pure", "assisted"]),
@@ -63,15 +65,16 @@ export const sessionStateSchema = z.object({
       thinkingBudget: z.number(),
       thinkingIncludeThoughts: z.boolean(),
       thinkingLevel: z.enum(["model_default", "minimal", "low", "medium", "high"]),
-      thinkingPolicy: z.enum(["budget_primary", "level_primary"]),
-      textTransportPolicy: z.enum(["legacy_mixed", "realtime_only"]),
+      thinkingPolicy: z.enum(["budget_primary", "level_primary", "automatic"]),
+      textTransportPolicy: z.enum(["legacy_mixed", "realtime_only", "audio_only"]),
       mediaResolution: z.enum(["low", "medium", "high"]),
-      turnCoveragePolicy: z.enum(["turn_includes_only_activity"]),
+      turnCoveragePolicy: z.enum(["turn_includes_only_activity", "all_video", "continuous"]),
       proactiveAudioEnabled: z.boolean(),
       affectiveDialogEnabled: z.boolean(),
       contextWindowCompressionEnabled: z.boolean(),
       sessionResumptionEnabled: z.boolean(),
       customActivityDetectionEnabled: z.boolean(),
+      manualVadEnabled: z.boolean().optional(),
       vadSensitivity: z.number(),
       silenceDurationMs: z.number(),
       prefixPaddingMs: z.number(),

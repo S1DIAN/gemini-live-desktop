@@ -18,12 +18,11 @@ export function buildBootstrap(
         : "Keep comments useful but avoid long monologues.";
 
   const proactiveText =
-    request.settings.proactiveMode === "off"
+    effective.snapshot.proactiveMode === "off"
       ? "Do not initiate speaking unless the user explicitly prompts you."
       : "You may initiate speaking when the user is silent and there is meaningful context. Avoid chatter and avoid interrupting the user.";
-  const languageInstruction = effective.snapshot.speechLanguageCode
-    ? `Keep responses aligned with the configured session speech language (${effective.snapshot.speechLanguageCode}).`
-    : "If explicit speech language is not configured, respond in the user's language.";
+  const language = effective.snapshot.speechLanguageCode ?? request.settings.speechLanguageCode;
+  const languageInstruction = `Keep responses aligned with the configured session speech language (${language}).`;
 
   const systemInstruction = [
     request.settings.systemPrompt.trim(),
@@ -36,7 +35,7 @@ export function buildBootstrap(
   ].join("\n\n");
 
   const startupTurn =
-    request.settings.proactiveMode === "off"
+    effective.snapshot.proactiveMode === "off"
       ? null
       : [
           "Session bootstrap.",

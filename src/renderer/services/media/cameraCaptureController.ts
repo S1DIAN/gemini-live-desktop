@@ -38,12 +38,12 @@ export class CameraCaptureController {
 
   async start(options: CameraCaptureOptions): Promise<MediaStream> {
     await this.stop();
-    this.setPreviewElement(options.previewElement ?? null);
     this.stream = await navigator.mediaDevices.getUserMedia({
       video: options.deviceId ? { deviceId: { exact: options.deviceId } } : true,
       audio: false
     });
 
+    this.setPreviewElement(options.previewElement ?? null);
     this.video = document.createElement("video");
     this.video.srcObject = this.stream;
     this.video.muted = true;
@@ -91,14 +91,16 @@ export class CameraCaptureController {
       return;
     }
 
-    const width = this.video.videoWidth;
-    const height = this.video.videoHeight;
+    const video = this.video;
+    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+    const width = Math.round(video.videoWidth * scale);
+    const height = Math.round(video.videoHeight * scale);
     if (!width || !height) {
       return;
     }
 
-    this.canvas.width = width;
-    this.canvas.height = height;
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
     const context = this.canvas.getContext("2d");
     if (!context) {
       return;
@@ -106,6 +108,7 @@ export class CameraCaptureController {
 
     context.drawImage(this.video, 0, 0, width, height);
     const bytes = await encodeCanvasToJpeg(this.canvas, options.jpegQuality);
+    if (this.video !== video) return;
     options.onFrame(bytes, width, height, Date.now());
   }
 }

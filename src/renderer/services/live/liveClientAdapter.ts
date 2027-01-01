@@ -1,7 +1,10 @@
+import { stopCapture } from "../media/sessionCapture";
 import { AudioOutputController } from "@renderer/services/audio/audioOutputController";
 import { proactivityMetricsTracker } from "@renderer/services/live/proactivityMetricsTracker";
 import { useDiagnosticsStore } from "@renderer/state/diagnosticsStore";
 import { useI18nStore } from "@renderer/i18n/store";
+import { useSettingsStore } from "@renderer/state/settingsStore";
+import { GEMINI_DUPLEX_1 } from "@shared/types/liveModelProfile";
 import { useSessionStore } from "@renderer/state/sessionStore";
 import { useTranscriptStore } from "@renderer/state/transcriptStore";
 import type { DisconnectMode } from "@shared/types/live";
@@ -45,10 +48,13 @@ class LiveClientAdapter {
         });
       }
     });
-    void this.output.initialize();
     this.unsubscribe = window.appApi.live.onWorkerEvent(async (event) => {
       if (event.type === "session-state") {
         proactivityMetricsTracker.onSessionState(event.payload);
+        if (event.payload.status === "error" || event.payload.status === "disconnected") {
+          this.output.clear();
+          void stopCapture();
+        }
         useSessionStore.getState().setStatus({
           status: event.payload.status,
           sessionId: event.payload.sessionId,
@@ -81,7 +87,7 @@ class LiveClientAdapter {
 
       if (event.type === "audio-output") {
         await this.output.enqueue(
-          Uint8Array.from(event.payload.data),
+          event.payload.data,
           event.payload.mimeType,
           event.payload.turnId
         );
@@ -102,6 +108,9 @@ class LiveClientAdapter {
   }
 
   async connect(useMock = false): Promise<{ ok: boolean; reason?: string }> {
+    const { api, audio } = useSettingsStore.getState().settings;
+    await this.output.initialize(api.model === GEMINI_DUPLEX_1);
+    if (audio.outputDeviceId) await this.output.setOutputDevice(audio.outputDeviceId);
     await window.appApi.live.requestMediaTransport();
     const locale = useI18nStore.getState().locale;
     const speechLanguageCode = locale === "ru" ? "ru" : "en";

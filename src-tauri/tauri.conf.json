@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Gemini Live Desktop",
+  "identifier": "local.geminilive.desktop",
+  "build": { "frontendDist": "../out/native" },
+  "app": {
+    "windows": [{
+      "title": "Gemini Live Desktop",
+      "width": 1240, "height": 820, "minWidth": 980, "minHeight": 700,
+      "backgroundColor": "#101722",
+      "useHttpsScheme": true
+    }]
+  },
+  "bundle": { "active": false }
+}

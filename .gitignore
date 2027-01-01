@@ -42,3 +42,5 @@ Thumbs.db
 Desktop.ini
 
 gemini_live_desktop_tz.md
+/src-tauri/target/
+/src-tauri/gen/

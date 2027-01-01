@@ -12,7 +12,7 @@ interface ScreenCaptureOptions {
     height: number,
     timestamp: number
   ) => boolean | void | Promise<boolean | void>;
-  onDiff: (score: number, frameTimestamp: number) => void;
+  onDiff?: (score: number, frameTimestamp: number) => void;
   onEnded?: (reason: "revoked") => void;
 }
 
@@ -120,23 +120,26 @@ export class ScreenCaptureController {
       return;
     }
 
-    const width = this.video.videoWidth;
-    const height = this.video.videoHeight;
+    const video = this.video;
+    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+    const width = Math.round(video.videoWidth * scale);
+    const height = Math.round(video.videoHeight * scale);
     if (!width || !height) {
       return;
     }
 
-    this.canvas.width = width;
-    this.canvas.height = height;
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
     const context = this.canvas.getContext("2d");
     if (!context) {
       return;
     }
 
     context.drawImage(this.video, 0, 0, width, height);
-    const imageData = context.getImageData(0, 0, width, height);
+    const imageData = options.onDiff ? context.getImageData(0, 0, width, height) : undefined;
     const frameTimestamp = Date.now();
     const bytes = await encodeCanvasToJpeg(this.canvas, options.jpegQuality);
+    if (this.video !== video) return;
     const frameAccepted = await options.onFrame(
       bytes,
       width,
@@ -147,6 +150,7 @@ export class ScreenCaptureController {
       return;
     }
 
+    if (!imageData || !options.onDiff) return;
     const diff = this.diffService.compare(imageData);
     options.onDiff(diff.score, frameTimestamp);
   }

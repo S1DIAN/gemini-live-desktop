@@ -1,7 +1,7 @@
 {
   "name": "gemini-live-desktop",
   "version": "0.1.1",
-  "description": "Windows-only Electron desktop client for Gemini Live",
+  "description": "Windows desktop client for Gemini Live",
   "main": "dist/main/app.js",
   "author": "Codex",
   "license": "MIT",
@@ -9,9 +9,13 @@
   "scripts": {
     "clean": "node scripts/clean.mjs",
     "dev": "node scripts/dev.mjs",
+    "build:native": "vite build --mode native --outDir out/native && cargo build --manifest-path src-tauri/Cargo.toml --release --locked",
+    "dist:native": "npm run build:native && node scripts/package-native.mjs",
+    "test:native": "vite build --mode native --outDir out/native && cargo test --release --manifest-path src-tauri/Cargo.toml --locked",
     "build:renderer": "vite build",
     "build:electron": "tsc -p tsconfig.node.json",
     "build": "npm run clean && npm run build:renderer && npm run build:electron",
+    "update:voices": "node scripts/update-live-voices.mjs",
     "generate:voice-previews": "node scripts/generate-voice-previews.mjs",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "vitest run",
@@ -20,7 +24,8 @@
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.8",
     "@fontsource-variable/jetbrains-mono": "^5.2.8",
-    "@google/genai": "^1.45.0",
+    "@google/genai": "^3.12.0",
+    "@tauri-apps/api": "^2.13.0",
     "electron-log": "^5.4.3",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",

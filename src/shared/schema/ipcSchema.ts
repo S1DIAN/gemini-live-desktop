@@ -19,6 +19,12 @@ export const previewVoicePayloadSchema = z.object({
   speechLanguageCode: z.enum(["en", "ru"]).optional()
 });
 
+export const liveContextSchema = z.object({
+  systemPrompt: z.string().trim().min(1).optional(),
+  proactiveCommentaryPolicy: z.string().trim().min(1).optional(),
+  googleSearch: z.boolean().optional()
+}).strict();
+
 export const sendTextPayloadSchema = z.object({
   text: z.string().min(1),
   hidden: z.boolean().default(false),
