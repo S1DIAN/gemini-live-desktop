@@ -6,7 +6,7 @@ Gemini Live Desktop brings voice, screen sharing, camera input and a running tra
 
 **Windows x64** · Rust + Tauri · English and Russian interface · Bring your own Gemini API key
 
-[Releases](https://github.com/S1DIAN/gemini-live-desktop/releases) · [Quick start](#quick-start) · [Choose a model](#choose-a-model) · [Build from source](#build-and-test)
+**[Download for Windows x64 (.exe)](https://github.com/S1DIAN/gemini-live-desktop/releases/latest/download/Gemini-Live-Desktop-Windows-x64.exe)** · [Portable ZIP](https://github.com/S1DIAN/gemini-live-desktop/releases/latest/download/Gemini-Live-Desktop-Windows-x64.zip) · [Releases](https://github.com/S1DIAN/gemini-live-desktop/releases) · [Quick start](#quick-start) · [Choose a model](#choose-a-model) · [Build from source](#build-and-test)
 
 ## Try it in a real conversation
 
@@ -19,8 +19,8 @@ Gemini Live Desktop brings voice, screen sharing, camera input and a running tra
 
 ## Quick start
 
-1. Open [Releases](https://github.com/S1DIAN/gemini-live-desktop/releases) and look for `Gemini-Live-Desktop-Windows-x64.zip`. If the portable build isn't listed yet, [build it locally](#build-and-test).
-2. Extract the entire ZIP and run **Gemini Live Desktop.exe**. Keep **WebView2Loader.dll** beside it. The app uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+1. [Download and run the portable EXE](https://github.com/S1DIAN/gemini-live-desktop/releases/latest/download/Gemini-Live-Desktop-Windows-x64.exe). No installation is required. The 0.2.0 build is unsigned.
+2. For faster repeat launches, [extract the ZIP](https://github.com/S1DIAN/gemini-live-desktop/releases/latest/download/Gemini-Live-Desktop-Windows-x64.zip) once and run **Gemini Live Desktop.exe**. Keep **WebView2Loader.dll** beside it if included. Both options use the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 3. Create a [Gemini API key](https://aistudio.google.com/apikey) and paste it into **Settings → API**. Settings save automatically.
 4. Start with **Gemini Live 1**. Open **Call**, connect and enable the microphone. Turn on screen sharing or the camera when you want visual help.
 5. Use **Pause** to keep a supported session available, or **Disconnect** to end the conversation.
@@ -89,6 +89,8 @@ npm test
 npm run test:native
 npm run dist:native
 ```
+
+For a GNU build with a separate WebView2 loader, run `makensis scripts/portable-windows.nsi` after `npm run dist:native` to wrap both files in a portable EXE. This is how the 0.2.0 single-file download was packaged. MSVC builds with a static loader can ship the executable directly.
 
 The native UI builds into `out/native`. Cargo embeds it into the executable. The unpacked result is under `artifacts/Gemini Live Desktop/`, with a ZIP alongside it. The tests run offline once dependencies are installed.
 
